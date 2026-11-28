@@ -9,7 +9,16 @@
   --color-primary-strong: #A65F5A;
   --color-border: #C79A94;
   --color-error-text: #A3382B;
-  --font-main: "Quicksand", sans-serif;
+  --color-surface: #ffffff;
+  --color-on-strong: #ffffff;
+  --color-on-accent: #4A4A4A;
+  --border-w: 1.5px;
+  --r-sm: 10px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 20px;
+  --shadow: 0 10px 36px color-mix(in srgb, var(--color-primary-strong) 38%, transparent);
+  --font-main: "Nunito", sans-serif;
   --font-text: "Inter", sans-serif;
 }
 
@@ -19,9 +28,12 @@
 
 body {
   margin: 0;
-  background: var(--color-background);
+  background:
+    radial-gradient(color-mix(in srgb, var(--color-border) 55%, transparent) 1.3px, transparent 1.6px) 0 0 / 22px 22px,
+    var(--color-background);
   color: var(--color-text);
   font-family: var(--font-text), sans-serif;
+  -webkit-font-smoothing: antialiased;
   font-size: 16px;
   line-height: 1.5;
 }

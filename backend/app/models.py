@@ -33,7 +33,6 @@ class Rule(Base):
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     name: Mapped[str]
 
-    # page margins, cm
     margin_left: Mapped[float] = mapped_column(default=3)
     margin_right: Mapped[float] = mapped_column(default=1.5)
     margin_top: Mapped[float] = mapped_column(default=2)
@@ -57,13 +56,16 @@ class Report(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     rule_id: Mapped[int] = mapped_column(ForeignKey("rules.id"))
     filename: Mapped[str]
+    has_title_page: Mapped[bool | None]
     status: Mapped[ReportStatus] = mapped_column(default=ReportStatus.UPLOADED)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     owner: Mapped["User"] = relationship(back_populates="reports")
-    rule: Mapped["Rule"] = relationship()
+    # lazy="selectin": в async-сессии ленивая подгрузка невозможна,
+    # связанные объекты грузятся сразу вторым запросом.
+    rule: Mapped["Rule"] = relationship(lazy="selectin")
     issues: Mapped[list["Issue"]] = relationship(
-        back_populates="report", cascade="all, delete-orphan"
+        back_populates="report", cascade="all, delete-orphan", lazy="selectin"
     )
 
 
@@ -75,5 +77,8 @@ class Issue(Base):
     parameter: Mapped[str]  
     expected: Mapped[str]
     actual: Mapped[str]
+    automatic: Mapped[bool] = mapped_column(default=False, server_default="false")
+    llm_assisted: Mapped[bool | None]
+    location: Mapped[str | None]
 
     report: Mapped["Report"] = relationship(back_populates="issues")

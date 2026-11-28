@@ -25,8 +25,10 @@ const NUMBER_FIELDS = [
   { key: 'heading_font_size', label: 'Размер заголовков, pt', step: 1, integer: true },
 ]
 
-export default function RuleForm({ onSubmit, onCancel }) {
-  const [values, setValues] = useState(DEFAULTS)
+export default function RuleForm({ rule, onSubmit, onCancel }) {
+  const [values, setValues] = useState(() => rule
+    ? Object.fromEntries(Object.keys(DEFAULTS).map((key) => [key, rule[key]]))
+    : DEFAULTS)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -43,6 +45,9 @@ export default function RuleForm({ onSubmit, onCancel }) {
       const value = Number(values[field.key])
       if (!Number.isFinite(value) || value <= 0) {
         return `Поле «${field.label}» должно быть числом больше нуля`
+      }
+      if (field.integer && !Number.isInteger(value)) {
+        return `Поле «${field.label}» должно быть целым числом`
       }
     }
     return ''
@@ -61,15 +66,15 @@ export default function RuleForm({ onSubmit, onCancel }) {
       const data = { ...values, name: values.name.trim() }
       for (const field of NUMBER_FIELDS) data[field.key] = Number(values[field.key])
       await onSubmit(data)
-    } catch {
-      setError('Не удалось сохранить правило')
+    } catch (err) {
+      setError(err.message)
       setSaving(false)
     }
   }
 
   return (
     <form className="rule-form" onSubmit={handleSubmit} noValidate>
-      <h2>Новое правило</h2>
+      <h2>{rule ? 'Редактировать правило' : 'Новое правило'}</h2>
 
       <label className="field rule-form-wide">
         <span>Название</span>
