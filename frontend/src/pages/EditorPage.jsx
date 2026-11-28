@@ -1,54 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { renderAsync } from 'docx-preview'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import Modal from '../components/Modal.jsx'
+import PdfPreview from '../components/PdfPreview.jsx'
 import RuleForm from '../components/RuleForm.jsx'
-import { checkReport, createRule, formatReport, getRules } from '../api.js'
-
-const PARAM_LABELS = {
-  margin_left: 'Левое поле',
-  margin_right: 'Правое поле',
-  margin_top: 'Верхнее поле',
-  margin_bottom: 'Нижнее поле',
-  font_name: 'Шрифт',
-  font_size: 'Размер шрифта',
-  line_spacing: 'Межстрочный интервал',
-  first_line_indent: 'Абзацный отступ',
-}
-
-const MIN_ZOOM = 0.3
-const MAX_ZOOM = 3
-const ZOOM_STEP = 1.15
-const PX_PER_CM = 96 / 2.54
-
-function buildRuler(page) {
-  const width = page.offsetWidth
-  const style = getComputedStyle(page)
-  const left = parseFloat(style.paddingLeft) || 0
-  const right = parseFloat(style.paddingRight) || 0
-
-  let html =
-    `<span class="ruler-zone" style="left:0;width:${left}px"></span>` +
-    `<span class="ruler-zone" style="right:0;width:${right}px"></span>`
-  for (let k = -Math.ceil(left / PX_PER_CM) - 1; ; k++) {
-    const x = left + k * PX_PER_CM
-    if (x > width) break
-    if (x >= 0) {
-      html += `<span class="ruler-tick" style="left:${x}px"></span>`
-      html += `<span class="ruler-num" style="left:${x}px">${Math.abs(k)}</span>`
-    }
-    const half = x + PX_PER_CM / 2
-    if (half >= 0 && half <= width) {
-      html += `<span class="ruler-tick is-half" style="left:${half}px"></span>`
-    }
-  }
-
-  const ruler = document.createElement('div')
-  ruler.className = 'doc-ruler'
-  ruler.style.width = `${width}px`
-  ruler.innerHTML = html
-  return ruler
-}
+import {
+  checkReport, createIssue, createReport, createRule, deleteIssue, deleteReport,
+  formatReport, getReport, getRules, rulesList, updateIssue, updateReport,
+} from '../api.js'
+import { getIssueParameterLabel, REQUIRED_SECTION_LABELS } from '../reportIssues.js'
+import IssueSource from '../components/IssueSource.jsx'
 
 function download(blob, name) {
   const url = URL.createObjectURL(blob)
@@ -56,254 +16,334 @@ function download(blob, name) {
   link.href = url
   link.download = name
   link.click()
-  URL.revokeObjectURL(url)
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-export default function EditorPage({ file }) {
-  const previewRef = useRef(null)
-  const zoomRef = useRef(1)
-  const fitRef = useRef(1)
-  const [zoom, setZoom] = useState(1)
-  const [previewError, setPreviewError] = useState('')
+const ISSUE_FIELDS = {
+  parameter: 'Параметр',
+  expected: 'Ожидаемое значение',
+  actual: 'Фактическое значение',
+}
 
-  const [rules, setRules] = useState([])
+export default function EditorPage({ file: localFile }) {
+  const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const reportId = params.get('report')
+  const [report, setReport] = useState(null)
+  const [loadError, setLoadError] = useState(null)
+  const [formatted, setFormatted] = useState(null)
+  const [titlePage, setTitlePage] = useState(null)
+  const reportReady = Boolean(reportId && String(report?.id) === reportId)
+  const file = reportId
+    ? (formatted?.id === reportId ? formatted.file : null)
+    : localFile
+
+  const rules = useSyncExternalStore(rulesList.subscribe, rulesList.getSnapshot) ?? []
   const [ruleId, setRuleId] = useState(null)
-  const [issues, setIssues] = useState(null)
   const [busy, setBusy] = useState(null)
-  const [formatted, setFormatted] = useState(false)
+  const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
-
-  function applyZoom(next) {
-    const value = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next))
-    zoomRef.current = value
-    setZoom(value)
-    const wrapper = previewRef.current?.querySelector('.docx-wrapper')
-    if (wrapper) wrapper.style.zoom = value
-  }
+  const [issueDraft, setIssueDraft] = useState(null)
+  const [filename, setFilename] = useState(null)
+  const [formError, setFormError] = useState('')
 
   useEffect(() => {
-    if (!file) return
-    const container = previewRef.current
-    let cancelled = false
-    setPreviewError('')
-    container.innerHTML = ''
+    if (!reportId) return
 
-
-    const holder = document.createElement('div')
-    renderAsync(file, holder)
-      .then(() => {
-        if (cancelled) return
-        container.replaceChildren(...holder.childNodes)
-        const wrapper = container.querySelector('.docx-wrapper')
-        const page = wrapper?.querySelector('section.docx')
-        if (!page) return
-        wrapper.prepend(buildRuler(page))
-        const fit = Math.min(1, (container.clientWidth - 32) / page.offsetWidth)
-        fitRef.current = Math.max(MIN_ZOOM, fit)
-        applyZoom(fitRef.current)
-      })
-      .catch(() => {
-        if (!cancelled) setPreviewError('Не удалось показать документ')
-      })
-    return () => {
-      cancelled = true
-      container.innerHTML = ''
-    }
-  }, [file])
-
+    let active = true
+    getReport(reportId)
+      .then((data) => { if (active) setReport(data) })
+      .catch((err) => { if (active) setLoadError({ id: reportId, message: err.message }) })
+    return () => { active = false }
+  }, [reportId])
 
   useEffect(() => {
-    const el = previewRef.current
-    if (!el) return
-    function onWheel(event) {
-      if (!event.ctrlKey && !event.metaKey) return
-      event.preventDefault()
-      applyZoom(zoomRef.current * Math.exp(-event.deltaY * 0.002))
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [file])
-
-  useEffect(() => {
+    let active = true
     getRules()
-      .then((list) => {
-        setRules(list)
-        setRuleId(list[0]?.id ?? null)
-      })
-      .catch(() => setError('Не удалось загрузить список ГОСТов'))
+      .catch(() => { if (active) setError('Не удалось загрузить список ГОСТов') })
+    return () => { active = false }
   }, [])
 
-  if (!file) {
+  if (reportId && !reportReady) {
+    const failure = loadError?.id === reportId && loadError.message
     return (
       <main className="upload">
-        <h1>Файл не выбран</h1>
-        <p className="lede">
-          Сначала <Link to="/">загрузите отчет</Link>.
-        </p>
+        {failure
+          ? <p className="status-error" role="alert">{failure}</p>
+          : <p className="hint">Загружаем отчет…</p>}
+        {failure && <Link to="/">Загрузить документ</Link>}
       </main>
     )
   }
 
-  function selectRule(id) {
-    setRuleId(id)
-    setIssues(null)
-    setFormatted(false)
-    setError('')
+  if (!report && !file) {
+    return (
+      <main className="upload">
+        <h1>Файл не выбран</h1>
+        <p className="lede">Сначала <Link to="/">загрузите отчет</Link>.</p>
+      </main>
+    )
   }
+
+  const selectedRule = report?.rule_id ?? (rules.some((rule) => rule.id === ruleId)
+    ? ruleId
+    : rules[0]?.id ?? null)
 
   async function handleCreateRule(data) {
     const rule = await createRule(data)
-    setRules((prev) => [...prev, rule])
-    selectRule(rule.id)
+    setRuleId(rule.id)
     setCreating(false)
   }
 
-  async function handleCheck() {
-    setBusy('check')
+  async function run(action, work) {
+    setBusy(action)
     setError('')
-    setFormatted(false)
+    setMessage('')
     try {
-      setIssues(await checkReport(file, ruleId))
-    } catch {
-      setError('Не удалось проверить документ')
+      await work()
+    } catch (err) {
+      setError(err.message)
     } finally {
       setBusy(null)
     }
   }
 
-  async function handleFormat() {
-    setBusy('format')
-    setError('')
+  function handleSave() {
+    return run('save', async () => {
+      const saved = await createReport(file, selectedRule, titlePage)
+      setReport(saved)
+      setParams({ report: saved.id }, { replace: true })
+      setMessage('Отчет сохранен')
+    })
+  }
+
+  function handleDeleteReport() {
+    if (!window.confirm('Удалить отчет вместе с замечаниями?')) return
+    return run('delete', async () => {
+      await deleteReport(report.id)
+      navigate('/', { replace: true })
+    })
+  }
+
+  async function saveForm(event, action, work) {
+    event.preventDefault()
+    setBusy(action)
+    setFormError('')
     try {
-      const result = await formatReport(file, ruleId)
-      download(result, `formatted_${file.name}`)
-      setFormatted(true)
-    } catch {
-      setError('Не удалось отформатировать документ')
+      await work()
+    } catch (err) {
+      setFormError(err.message)
     } finally {
       setBusy(null)
     }
+  }
+
+  function saveFilename(event) {
+    return saveForm(event, 'rename', async () => {
+      setReport(await updateReport(report.id, { filename }))
+      setFilename(null)
+    })
+  }
+
+  function saveIssue(event) {
+    return saveForm(event, 'issue', async () => {
+      const { id, ...data } = issueDraft
+      const issue = id ? await updateIssue(report.id, id, data) : await createIssue(report.id, data)
+      setReport((current) => ({
+        ...current,
+        issues: id
+          ? current.issues.map((item) => item.id === id ? issue : item)
+          : [...current.issues, issue],
+      }))
+      setIssueDraft(null)
+    })
+  }
+
+  function editIssue(issue) {
+    const { id, parameter = '', expected = '', actual = '' } = issue ?? {}
+    setFormError('')
+    setIssueDraft({ id, parameter, expected, actual })
+  }
+
+  function removeIssue(issue) {
+    if (!window.confirm('Удалить замечание?')) return
+    return run('issue', async () => {
+      await deleteIssue(report.id, issue.id)
+      setReport((current) => ({
+        ...current,
+        issues: current.issues.filter((item) => item.id !== issue.id),
+      }))
+    })
   }
 
   return (
     <main className="editor">
-      <section className="editor-preview" aria-label="Предпросмотр документа">
-        <div className="editor-toolbar">
-          <p className="editor-filename">{file.name}</p>
-          <div
-            className="zoom"
-            role="group"
-            aria-label="Масштаб"
-            title="Ctrl + колесико мыши"
-          >
-            <button
-              type="button"
-              className="zoom-btn"
-              onClick={() => applyZoom(zoom / ZOOM_STEP)}
-              aria-label="Уменьшить"
-            >
-              −
-            </button>
-            <button
-              type="button"
-              className="zoom-value"
-              onClick={() => applyZoom(fitRef.current)}
-              title="Подогнать по ширине"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              type="button"
-              className="zoom-btn"
-              onClick={() => applyZoom(zoom * ZOOM_STEP)}
-              aria-label="Увеличить"
-            >
-              +
-            </button>
-          </div>
-        </div>
-        {previewError && (
-          <p className="status-error" role="alert">
-            {previewError}
-          </p>
-        )}
-        <div ref={previewRef} className="doc-preview" />
-      </section>
+      <PdfPreview file={file} reportId={reportId} filename={file?.name ?? report?.filename} />
 
       <aside className="editor-panel">
-        <fieldset className="rule-list">
-          <legend>Выберите ГОСТ</legend>
-          {rules.map((rule) => (
+        <fieldset className="rule-list" disabled={busy !== null || Boolean(report)}>
+          <legend>{report ? 'Правило оформления' : 'Выберите ГОСТ'}</legend>
+          {rules.filter((rule) => !report || rule.id === selectedRule).map((rule) => (
             <label
               key={rule.id}
-              className={`rule-option${rule.id === ruleId ? ' is-selected' : ''}`}
+              className={`rule-option${rule.id === selectedRule ? ' is-selected' : ''}`}
             >
               <input
                 type="radio"
                 name="rule"
-                checked={rule.id === ruleId}
-                onChange={() => selectRule(rule.id)}
+                checked={rule.id === selectedRule}
+                onChange={() => setRuleId(rule.id)}
               />
               <span>{rule.name}</span>
             </label>
           ))}
-          <button type="button" className="rule-add" onClick={() => setCreating(true)}>
-            + Добавить правило
-          </button>
+          {!report && (
+            <button type="button" className="rule-add" onClick={() => setCreating(true)}>
+              + Добавить правило
+            </button>
+          )}
         </fieldset>
 
-        <div className="result" aria-live="polite">
-          {issues === null && (
-            <p className="hint">Нажмите «Проверить», чтобы увидеть замечания.</p>
-          )}
-          {issues && issues.length === 0 && (
-            <p className="status-ok">Оформление соответствует ГОСТ</p>
-          )}
-          {issues && issues.length > 0 && (
-            <>
-              <p className="result-title">Найдено замечаний: {issues.length}</p>
+        <details className="editor-settings">
+          <summary>Настройки отчета</summary>
+          <div className="editor-settings-body">
+            <label className="field">
+              <span>Титульный лист</span>
+              <select
+                value={String(report ? report.has_title_page ?? null : titlePage)}
+                disabled={busy !== null}
+                onChange={(event) => {
+                  const value = { null: null, true: true, false: false }[event.target.value]
+                  if (report) {
+                    run('title-page', async () => {
+                      setReport(await updateReport(report.id, { has_title_page: value }))
+                      setFormatted(null)
+                    })
+                  } else {
+                    setTitlePage(value)
+                  }
+                }}
+              >
+                <option value="null">Определить автоматически</option>
+                <option value="true">Есть титульный лист</option>
+                <option value="false">Без титульного листа</option>
+              </select>
+            </label>
+            {report && (
+              <div className="panel-actions">
+                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => {
+                  setFormError('')
+                  setFilename(report.filename)
+                }}>Переименовать отчет</button>
+                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={handleDeleteReport}>
+                  Удалить отчет
+                </button>
+              </div>
+            )}
+          </div>
+        </details>
+
+        {report ? (
+          <>
+            <div className="result editor-findings">
+              <h2 className="result-title">Замечания</h2>
+              {report.issues.length === 0 && <p className="hint">Сохраненных замечаний пока нет.</p>}
               <ul className="issue-list">
-                {issues.map((issue) => (
+                {report.issues.map((issue) => (
                   <li key={issue.id} className="issue">
-                    <strong>{PARAM_LABELS[issue.parameter] ?? issue.parameter}</strong>
-                    <span>
-                      сейчас {issue.actual}, нужно {issue.expected}
-                    </span>
+                    <div className="issue-title">
+                      <strong>{getIssueParameterLabel(issue.parameter)}</strong>
+                      <IssueSource issue={issue} />
+                    </div>
+                    {issue.location && <span className="hint">{issue.location}</span>}
+                    <span>Сейчас {issue.actual}, нужно {issue.expected}</span>
+                    <div className="issue-actions">
+                      <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => editIssue(issue)}>
+                        Редактировать
+                      </button>
+                      <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => removeIssue(issue)}>
+                        Удалить
+                      </button>
+                    </div>
                   </li>
                 ))}
               </ul>
-            </>
-          )}
-          {formatted && (
-            <p className="status-ok">Готово: отформатированный файл скачан</p>
-          )}
-          {error && (
-            <p className="status-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
+              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => editIssue()}>
+                Добавить замечание
+              </button>
+            </div>
 
-        <div className="panel-actions">
-          <button
-            type="button"
-            className="btn-secondary"
-            onClick={handleCheck}
-            disabled={busy !== null || ruleId === null}
-          >
-            {busy === 'check' ? 'Проверяем…' : 'Проверить'}
+            <div className="editor-review-actions">
+              <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run('check', async () => {
+                setReport(await checkReport(report.id))
+                setMessage('Проверка завершена')
+              })}>Проверить</button>
+              <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => run('format', async () => {
+                const { blob, missingSections } = await formatReport(report.id)
+                const name = `formatted_${report.filename}`
+                download(blob, name)
+                setFormatted({ id: reportId, file: new File([blob], name, { type: blob.type }) })
+                setMessage('Копия с исправленным оформлением скачана')
+                const unfilled = missingSections
+                  .filter((section) => Object.hasOwn(REQUIRED_SECTION_LABELS, section))
+                  .map((section) => `«${REQUIRED_SECTION_LABELS[section]}»`)
+                if (unfilled.length) {
+                  setError(`Не удалось заполнить ${unfilled.length === 1 ? 'раздел' : 'разделы'} ${unfilled.join(' и ')}.`)
+                }
+              })}>Исправить</button>
+            </div>
+          </>
+        ) : (
+          <button type="button" className="btn-primary" disabled={busy !== null || selectedRule === null} onClick={handleSave}>
+            {busy === 'save' ? 'Сохраняем…' : 'Сохранить отчет'}
           </button>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={handleFormat}
-            disabled={busy !== null || ruleId === null}
-          >
-            {busy === 'format' ? 'Форматируем…' : 'Исправить'}
-          </button>
-        </div>
+        )}
+        {message && (
+          <div className="status-ok editor-notice">
+            <span role="status">{message}</span>
+            <button
+              type="button"
+              className="notice-close"
+              aria-label="Закрыть уведомление"
+              onClick={() => setMessage('')}
+            >×</button>
+          </div>
+        )}
+        {error && <p className="status-error" role="alert">{error}</p>}
       </aside>
+
+      <Modal open={filename !== null} onClose={() => setFilename(null)}>
+        <form className="rule-form" onSubmit={saveFilename}>
+          <h2 className="rule-form-wide">Переименовать отчет</h2>
+          <label className="field rule-form-wide">
+            <span>Имя файла</span>
+            <input value={filename ?? ''} onChange={(event) => setFilename(event.target.value)} required />
+          </label>
+          {formError && <p className="status-error rule-form-wide" role="alert">{formError}</p>}
+          <div className="rule-form-actions rule-form-wide">
+            <button type="submit" className="btn-primary" disabled={busy !== null}>Сохранить</button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={issueDraft !== null} onClose={() => setIssueDraft(null)}>
+        {issueDraft && (
+          <form className="rule-form" onSubmit={saveIssue}>
+            <h2 className="rule-form-wide">{issueDraft.id ? 'Редактировать замечание' : 'Добавить замечание'}</h2>
+            {Object.entries(ISSUE_FIELDS).map(([key, label]) => (
+              <label className="field rule-form-wide" key={key}>
+                <span>{label}</span>
+                <input value={issueDraft[key]} onChange={(event) => setIssueDraft({ ...issueDraft, [key]: event.target.value })} required />
+              </label>
+            ))}
+            {formError && <p className="status-error rule-form-wide" role="alert">{formError}</p>}
+            <div className="rule-form-actions rule-form-wide">
+              <button type="submit" className="btn-primary" disabled={busy !== null}>Сохранить</button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       <Modal open={creating} onClose={() => setCreating(false)}>
         <RuleForm onSubmit={handleCreateRule} onCancel={() => setCreating(false)} />

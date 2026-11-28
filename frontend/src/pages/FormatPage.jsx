@@ -32,7 +32,7 @@ export default function FormatPage({ onPick }) {
       <main className="upload">
         <h1>{file ? 'Загрузите другой отчет .docx' : 'Загрузите отчет .docx'}</h1>
         <p className="lede">
-          Проверим оформление по ГОСТ и приведем отчет в порядок.
+          Откройте документ, выберите правило оформления и сохраните замечания к отчету.
         </p>
 
         <div

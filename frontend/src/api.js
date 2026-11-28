@@ -1,101 +1,306 @@
-// Единственное место, где фронтенд "общается с сервером".
-// Пока бэкенда нет, USE_MOCK = true: функции возвращают заготовленные ответы.
-// Когда появятся эндпоинты, поставьте false и допишите реальные запросы.
-const USE_MOCK = true
+const TOKEN_KEY = 'reportformatter.token'
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const messages = {
+  'Email already registered': 'Пользователь с такой почтой уже существует',
+  'Invalid email or password': 'Неверная почта или пароль',
+  'Incorrect current password': 'Неверный текущий пароль',
+  'Rule is used by a report': 'Удалите отчеты, которые используют это правило, и повторите попытку',
+  'Rule not found': 'Правило не найдено',
+  'Shared rules are read-only': 'Встроенное правило доступно только для чтения',
+  'Report not found': 'Отчет не найден',
+  'Issue not found': 'Замечание не найдено',
+  'File not found': 'Файл отчета не найден',
+  'Only .docx files are supported': 'Нужен файл в формате .docx',
+  'Invalid DOCX document': 'Не удалось прочитать DOCX',
+  'Document exceeds the processing limit': 'Документ слишком большой для обработки',
+  'PDF preview is unavailable': 'Не удалось подготовить PDF для предпросмотра',
+  'Title page boundary not found': 'Не удалось найти конец титульного листа. Добавьте после него разрыв страницы или уточните настройку титульного листа.',
+  'Document checking is unavailable': 'Автоматическая проверка пока недоступна',
+  'Document formatting is unavailable': 'Автоматическое исправление пока недоступно',
+}
 
-export async function login({ email, password }) {
-  if (USE_MOCK) {
-    await delay(700)
-    if (password === 'wrong') {
-      throw new Error('Неверная почта или пароль')
+export function hasSession() {
+  return Boolean(localStorage.getItem(TOKEN_KEY))
+}
+
+export function logout() {
+  localStorage.removeItem(TOKEN_KEY)
+  clearLists()
+}
+
+async function request(path, { method = 'GET', data, form, blob, raw, anonymous, signal } = {}) {
+  const token = anonymous ? null : localStorage.getItem(TOKEN_KEY)
+  const headers = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (data !== undefined) headers['Content-Type'] = 'application/json'
+
+  let response
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers,
+      signal,
+      body: form ?? (data === undefined ? undefined : JSON.stringify(data)),
+    })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new Error('Не удалось связаться с сервером')
+  }
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    if (response.status === 401 && token && token === localStorage.getItem(TOKEN_KEY)) {
+      logout()
+      window.dispatchEvent(new Event('reportformatter:session-ended'))
     }
-    return { id: 1, email }
+    const fallback = response.status === 422
+      ? 'Проверьте введенные данные'
+      : 'Сервер не смог выполнить запрос'
+    throw new Error(messages[body?.detail] ?? fallback)
   }
-  // TODO: POST /api/auth/login
+
+  if (raw) return response
+  if (response.status === 204) return
+  return blob ? response.blob() : response.json()
 }
 
-export async function register({ email, password }) {
-  if (USE_MOCK) {
-    await delay(700)
-    if (email === 'taken@example.com') {
-      throw new Error('Пользователь с такой почтой уже существует')
+export async function login(data) {
+  const result = await request('/auth/login', { method: 'POST', data, anonymous: true })
+  localStorage.setItem(TOKEN_KEY, result.access_token)
+  clearLists()
+  return result.user
+}
+
+export const register = (data) => request('/auth/register', { method: 'POST', data, anonymous: true })
+export const getProfile = () => request('/auth/me')
+export const updateProfile = (data) => request('/auth/me', { method: 'PATCH', data })
+export const deleteProfile = () => request('/auth/me', { method: 'DELETE' })
+
+function createListCache(path) {
+  const listeners = new Set()
+  let session
+
+  function currentSession() {
+    const token = localStorage.getItem(TOKEN_KEY)
+    if (session?.token !== token) {
+      session = { token, items: null, pending: null, revision: 0 }
     }
-    return { id: 1, email }
+    return session
   }
-  // TODO: POST /api/auth/register
+
+  function notify() {
+    for (const listener of listeners) listener()
+  }
+
+  function refresh() {
+    const current = currentSession()
+    if (current.pending) return current.pending
+
+    const revision = current.revision
+    const pending = request(path)
+      .then((items) => {
+        if (current !== currentSession()) return
+        // A response started before a write can contain outdated items.
+        if (revision === current.revision) {
+          current.items = items
+          notify()
+        } else if (current.items === null) {
+          current.pending = null
+          return refresh()
+        }
+        return current.items
+      })
+      .finally(() => {
+        if (current.pending === pending) current.pending = null
+      })
+    current.pending = pending
+    return pending
+  }
+
+  return {
+    getSnapshot: () => session?.token === localStorage.getItem(TOKEN_KEY) ? session.items : null,
+    subscribe(listener) {
+      listeners.add(listener)
+      const onStorage = (event) => {
+        if (event.key === TOKEN_KEY || event.key === null) listener()
+      }
+      window.addEventListener('storage', onStorage)
+      return () => {
+        listeners.delete(listener)
+        window.removeEventListener('storage', onStorage)
+      }
+    },
+    refresh,
+    clear() {
+      session = undefined
+      notify()
+    },
+    async mutate(write, update) {
+      const current = currentSession()
+      const result = await write()
+      if (current === currentSession()) {
+        current.revision += 1
+        if (current.items !== null) {
+          current.items = update(current.items, result)
+          notify()
+        } else if (listeners.size > 0 && !current.pending) {
+          // A successful write can recover a list whose first load failed.
+          refresh().catch(() => {})
+        }
+      }
+      return result
+    },
+  }
 }
 
-// Формат совпадает с RuleRead из backend/app/schemas.py
-const MOCK_RULES = [
-  {
-    id: 1,
-    owner_id: null,
-    name: 'ГОСТ 7.32-2017 (отчет о НИР)',
-    margin_left: 3,
-    margin_right: 1.5,
-    margin_top: 2,
-    margin_bottom: 2,
-    font_name: 'Times New Roman',
-    font_size: 14,
-    line_spacing: 1.5,
-    first_line_indent: 1.25,
+export const rulesList = createListCache('/rules')
+export const reportsList = createListCache('/reports')
+
+function clearLists() {
+  rulesList.clear()
+  reportsList.clear()
+  previewSession?.controller.abort()
+  previewSession = undefined
+}
+
+export const getRules = rulesList.refresh
+export const getReports = reportsList.refresh
+
+const replaceItem = (items, item) => items.map((current) => current.id === item.id ? item : current)
+const removeItem = (items, id) => items.filter((item) => item.id !== id)
+const appendItem = (items, item) => items.some((current) => current.id === item.id)
+  ? replaceItem(items, item)
+  : [...items, item]
+
+export const getRule = (id) => request(`/rules/${id}`)
+export const createRule = (data) => rulesList.mutate(
+  () => request('/rules', { method: 'POST', data }),
+  appendItem,
+)
+export const updateRule = (id, data) => rulesList.mutate(
+  () => request(`/rules/${id}`, { method: 'PUT', data }),
+  replaceItem,
+)
+export const deleteRule = (id) => rulesList.mutate(
+  () => request(`/rules/${id}`, { method: 'DELETE' }),
+  (rules) => removeItem(rules, id),
+)
+
+export const getReport = (id) => request(`/reports/${id}`)
+export const getReportFile = (id) => request(`/reports/${id}/file`, { blob: true })
+const MAX_PREVIEW_BYTES = 8 * 1024 * 1024
+const MAX_REPORT_PREVIEWS = 6
+let previewSession
+
+function getPreviewSession() {
+  const token = localStorage.getItem(TOKEN_KEY)
+  if (!previewSession || previewSession.token !== token) {
+    previewSession?.controller.abort()
+    previewSession = { token, controller: new AbortController(), files: new WeakMap(), reports: new Map() }
+  }
+  return previewSession
+}
+
+function rememberPreview(entries, key, load) {
+  const pending = load().then((pdf) => {
+    if (pdf.size > MAX_PREVIEW_BYTES && entries.get(key) === pending) entries.delete(key)
+    return pdf
+  }).catch((error) => {
+    if (entries.get(key) === pending) entries.delete(key)
+    throw error
+  })
+  entries.set(key, pending)
+  return pending
+}
+
+function rememberReportPreview(reports, id, load) {
+  const pending = rememberPreview(reports, id, load)
+  if (reports.size > MAX_REPORT_PREVIEWS) reports.delete(reports.keys().next().value)
+  return pending
+}
+
+export function getReportPreview(id) {
+  const { controller, reports } = getPreviewSession()
+  const key = String(id)
+  const cached = reports.get(key)
+  if (cached) {
+    reports.delete(key)
+    reports.set(key, cached)
+    return cached
+  }
+  return rememberReportPreview(reports, key, () =>
+    request(`/reports/${id}/preview`, { blob: true, signal: controller.signal }))
+}
+
+export function previewDocument(file) {
+  const { controller, files } = getPreviewSession()
+  return files.get(file) ?? rememberPreview(files, file, () => {
+    const form = new FormData()
+    form.append('file', file)
+    return request('/reports/preview', { method: 'POST', form, blob: true, signal: controller.signal })
+  })
+}
+
+export const updateReport = (id, data) => reportsList.mutate(
+  () => request(`/reports/${id}`, { method: 'PATCH', data }),
+  replaceItem,
+)
+export const deleteReport = (id) => reportsList.mutate(
+  async () => {
+    await request(`/reports/${id}`, { method: 'DELETE' })
+    getPreviewSession().reports.delete(String(id))
   },
-  {
-    id: 2,
-    owner_id: null,
-    name: 'ГОСТ 2.105-2019 (текстовые документы)',
-    margin_left: 2,
-    margin_right: 1,
-    margin_top: 2,
-    margin_bottom: 2,
-    font_name: 'Times New Roman',
-    font_size: 14,
-    line_spacing: 1.5,
-    first_line_indent: 1.25,
+  (reports) => removeItem(reports, id),
+)
+export const checkReport = (id) => reportsList.mutate(
+  () => request(`/reports/${id}/check`, { method: 'POST' }),
+  replaceItem,
+)
+export const formatReport = (id) => reportsList.mutate(
+  async () => {
+    const response = await request(`/reports/${id}/format`, { method: 'POST', raw: true })
+    const missingSections = response.headers.get('X-Report-Missing-Sections')?.split(',') ?? []
+    return { blob: await response.blob(), missingSections }
   },
-]
+  (reports) => reports.map((report) => report.id === id ? { ...report, status: 'fixed' } : report),
+)
 
-export async function getRules() {
-  if (USE_MOCK) {
-    await delay(300)
-    return [...MOCK_RULES]
-  }
-  // TODO: GET /api/rules
+export function createReport(file, ruleId, hasTitlePage = null) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('rule_id', ruleId)
+  if (hasTitlePage !== null) form.append('has_title_page', String(hasTitlePage))
+  return reportsList.mutate(
+    async () => {
+      const session = getPreviewSession()
+      const report = await request('/reports', { method: 'POST', form })
+      const source = session.files.get(file)
+      if (source && session === getPreviewSession()) {
+        rememberReportPreview(session.reports, String(report.id), () => source).catch(() => {})
+      }
+      return report
+    },
+    (reports, report) => [report, ...removeItem(reports, report.id)],
+  )
 }
 
-// data совпадает с RuleCreate из backend/app/schemas.py, ответ - с RuleRead
-export async function createRule(data) {
-  if (USE_MOCK) {
-    await delay(500)
-    const rule = { ...data, id: Date.now(), owner_id: 1 }
-    MOCK_RULES.push(rule)
-    return rule
-  }
-  // TODO: POST /api/rules
+function updateReportIssues(reports, reportId, update) {
+  return reports.map((report) =>
+    report.id === reportId ? { ...report, issues: update(report.issues) } : report,
+  )
 }
 
-// Формат совпадает с IssueRead: { id, parameter, expected, actual }
-export async function checkReport(file, ruleId) {
-  if (USE_MOCK) {
-    await delay(1000)
-    return [
-      { id: 1, parameter: 'margin_left', expected: '3 см', actual: '2 см' },
-      { id: 2, parameter: 'font_name', expected: 'Times New Roman', actual: 'Arial' },
-      { id: 3, parameter: 'font_size', expected: '14 pt', actual: '12 pt' },
-      { id: 4, parameter: 'line_spacing', expected: '1,5', actual: '1,0' },
-    ]
-  }
-  // TODO: POST /api/reports (multipart: file, rule_id)
-}
-
-// Возвращает Blob с отформатированным документом.
-// Пока мок отдает исходный файл без изменений.
-export async function formatReport(file, ruleId) {
-  if (USE_MOCK) {
-    await delay(1200)
-    return file
-  }
-  // TODO: POST /api/reports/{id}/format
-}
+export const getIssues = (reportId) => request(`/reports/${reportId}/issues`)
+export const getIssue = (reportId, id) => request(`/reports/${reportId}/issues/${id}`)
+export const createIssue = (reportId, data) => reportsList.mutate(
+  () => request(`/reports/${reportId}/issues`, { method: 'POST', data }),
+  (reports, issue) => updateReportIssues(reports, reportId, (issues) => appendItem(issues, issue)),
+)
+export const updateIssue = (reportId, id, data) => reportsList.mutate(
+  () => request(`/reports/${reportId}/issues/${id}`, { method: 'PUT', data }),
+  (reports, issue) => updateReportIssues(reports, reportId, (issues) => replaceItem(issues, issue)),
+)
+export const deleteIssue = (reportId, id) => reportsList.mutate(
+  () => request(`/reports/${reportId}/issues/${id}`, { method: 'DELETE' }),
+  (reports) => updateReportIssues(reports, reportId, (issues) => removeItem(issues, id)),
+)

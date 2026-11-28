@@ -1,7 +1,165 @@
-export default function ReportsPage() {
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { Link } from 'react-router-dom'
+import { deleteReport, getReports, reportsList } from '../api.js'
+import Modal from '../components/Modal.jsx'
+import IssueSource from '../components/IssueSource.jsx'
+import { getIssueParameterLabel } from '../reportIssues.js'
+
+const statuses = {
+  uploaded: { label: 'Загружен', icon: '↑' },
+  checked: { label: 'Проверен', icon: '✓' },
+  fixed: { label: 'Создана копия', icon: '✓' },
+  failed: { label: 'Ошибка обработки', icon: '!' },
+}
+
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
+
+function ReportDate({ value }) {
+  return <time dateTime={value}>{dateFormat.format(new Date(value))}</time>
+}
+
+function ReportStatus({ value }) {
+  const status = statuses[value] ?? { label: 'Неизвестный статус', icon: '?' }
   return (
-    <main>
-      <h1>Отчеты</h1>
+    <span className={`badge report-status report-status--${value}`}>
+      <span aria-hidden="true">{status.icon}</span> {status.label}
+    </span>
+  )
+}
+
+function ReportDetails({ report, onClose }) {
+  return (
+    <section className="rule-card report-details">
+      <h2 id="report-details-title">{report.filename}</h2>
+      <dl className="report-fields">
+        <div>
+          <dt>Дата загрузки</dt>
+          <dd><ReportDate value={report.created_at} /></dd>
+        </div>
+        <div>
+          <dt>Статус</dt>
+          <dd><ReportStatus value={report.status} /></dd>
+        </div>
+      </dl>
+
+      <h3>Замечания</h3>
+      {report.issues.length === 0 ? (
+        <p>{report.status === 'checked' ? 'Замечаний нет.' : 'Сохраненных замечаний нет.'}</p>
+      ) : (
+        <ul className="report-issues">
+          {report.issues.map((issue) => (
+            <li key={issue.id}>
+              <div className="issue-title">
+                <strong>{getIssueParameterLabel(issue.parameter)}</strong>
+                <IssueSource issue={issue} />
+              </div>
+              <dl className="report-fields">
+                <div><dt>Ожидаемое значение</dt><dd>{issue.expected}</dd></div>
+                <div><dt>Фактическое значение</dt><dd>{issue.actual}</dd></div>
+                {issue.location && <div><dt>Место</dt><dd>{issue.location}</dd></div>}
+              </dl>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="report-actions">
+        <Link to={`/editor?report=${report.id}`} className="btn-secondary report-link">Открыть документ</Link>
+        <button type="button" className="btn-secondary" onClick={onClose}>Закрыть</button>
+      </div>
+    </section>
+  )
+}
+
+export default function ReportsPage() {
+  const reports = useSyncExternalStore(reportsList.subscribe, reportsList.getSnapshot)
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [detailsId, setDetailsId] = useState(null)
+  const details = reports?.find((report) => report.id === detailsId)
+  const [deleting, setDeleting] = useState(null)
+  const [deleteError, setDeleteError] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    getReports()
+      .catch((err) => { if (active) setLoadError(err.message) })
+    return () => { active = false }
+  }, [attempt])
+
+  function retry() {
+    setLoadError('')
+    setAttempt((value) => value + 1)
+  }
+
+  async function remove(report) {
+    if (!window.confirm(`Удалить отчет «${report.filename}» и его замечания?`)) return
+    setDeleting(report.id)
+    setDeleteError(null)
+    try {
+      await deleteReport(report.id)
+    } catch (err) {
+      setDeleteError({ id: report.id, message: err.message })
+    } finally {
+      setDeleting(null)
+    }
+  }
+
+  function closeDetails() {
+    setDetailsId(null)
+  }
+
+  return (
+    <main className="rules-page" aria-label="Мои отчеты">
+      <div className="rules-head">
+        <Link to="/" className="btn-primary report-link">Загрузить отчет</Link>
+      </div>
+
+      {loadError && (
+        <div className="rule-card report-state">
+          <p className="status-error" role="alert">Не удалось загрузить отчеты. {loadError}</p>
+          <button type="button" className="btn-secondary" onClick={retry}>Повторить</button>
+        </div>
+      )}
+      {!reports && !loadError && <p className="rule-card hint" role="status">Загружаем отчеты…</p>}
+      {reports?.length === 0 && (
+        <div className="rule-card">
+          <div className="rule-card-head"><h2>Отчетов пока нет</h2></div>
+          <p>Загрузите документ .docx, чтобы начать работу.</p>
+        </div>
+      )}
+
+      {reports?.length > 0 && (
+        <ul className="rule-cards">
+          {reports.map((report) => (
+            <li key={report.id} className="rule-card report-card">
+              <div className="rule-card-head">
+                <h2>{report.filename}</h2>
+                <ReportStatus value={report.status} />
+              </div>
+              <p>Загружен <ReportDate value={report.created_at} /></p>
+              {(report.status === 'checked' || (report.status === 'fixed' && report.issues.length > 0)) && (
+                <p>Замечаний: {report.issues.length}</p>
+              )}
+              <div className="report-actions">
+                <button type="button" className="btn-secondary" disabled={deleting === report.id} onClick={() => setDetailsId(report.id)}>
+                  Подробнее
+                </button>
+                <button type="button" className="btn-secondary" disabled={deleting !== null} onClick={() => remove(report)}>
+                  {deleting === report.id ? 'Удаляем…' : 'Удалить'}
+                </button>
+              </div>
+              {deleteError?.id === report.id && (
+                <p className="status-error" role="alert">Не удалось удалить отчет. {deleteError.message}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <Modal open={Boolean(details)} onClose={closeDetails} labelledBy="report-details-title">
+        {details && <ReportDetails report={details} onClose={closeDetails} />}
+      </Modal>
     </main>
   )
 }

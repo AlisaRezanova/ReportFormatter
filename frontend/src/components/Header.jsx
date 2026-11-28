@@ -1,12 +1,11 @@
-import logoImg from '../assets/logo.jpg'
 import { Link, NavLink } from 'react-router-dom'
 
 
-export default function Header() {
+export default function Header({ user, onLogout }) {
   return (
     <header className="header">
         <Link to="/" className="brand">
-          <img src={logoImg} className="brand-icon" alt="" />
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} className="brand-icon" alt="" />
           <span className="logo">ReportFormatter</span>
         </Link>
         <nav className="nav" aria-label="Основная навигация">
@@ -21,12 +20,17 @@ export default function Header() {
           </NavLink>
         </nav>
         <div className="auth">
-          <Link to="/login" className="auth-login">
-            Войти
-          </Link>
-          <Link to="/login?mode=register" className="auth-signup">
-            Регистрация
-          </Link>
+          {user ? (
+            <>
+              <NavLink to="/profile" className="auth-login">Профиль</NavLink>
+              <button type="button" className="btn-secondary" onClick={onLogout}>Выйти</button>
+            </>
+          ) : (
+            <>
+              <Link to="/login" className="auth-login">Войти</Link>
+              <Link to="/login?mode=register" className="auth-signup">Регистрация</Link>
+            </>
+          )}
         </div>
     </header>
   )

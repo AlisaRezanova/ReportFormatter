@@ -1,12 +1,12 @@
 import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { login, register } from '../api.js'
 
 const MIN_PASSWORD = 8
 
-export default function LoginPage() {
+export default function LoginPage({ onLogin }) {
   const [params] = useSearchParams()
-  const navigate = useNavigate()
+  const { state } = useLocation()
   const isRegister = params.get('mode') === 'register'
 
   const [email, setEmail] = useState('')
@@ -35,8 +35,10 @@ export default function LoginPage() {
     setError('')
     setLoading(true)
     try {
-      await (isRegister ? register : login)({ email, password })
-      navigate('/')
+      const credentials = { email: email.trim(), password }
+      if (isRegister) await register(credentials)
+      const user = await login(credentials)
+      onLogin(user)
     } catch (err) {
       setError(err.message)
     } finally {
@@ -102,11 +104,11 @@ export default function LoginPage() {
         <p className="auth-switch">
           {isRegister ? (
             <>
-              Уже есть аккаунт? <Link to="/login">Войти</Link>
+              Уже есть аккаунт? <Link to="/login" state={state}>Войти</Link>
             </>
           ) : (
             <>
-              Нет аккаунта? <Link to="/login?mode=register">Зарегистрироваться</Link>
+              Нет аккаунта? <Link to="/login?mode=register" state={state}>Зарегистрироваться</Link>
             </>
           )}
         </p>

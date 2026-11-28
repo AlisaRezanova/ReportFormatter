@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 
-export default function Modal({ open, onClose, children }) {
+export default function Modal({ open, onClose, labelledBy, children }) {
   const ref = useRef(null)
 
   useEffect(() => {
@@ -13,6 +13,7 @@ export default function Modal({ open, onClose, children }) {
     <dialog
       ref={ref}
       className="modal"
+      aria-labelledby={labelledBy}
       onClose={onClose}
       onClick={(event) => {
         if (event.target === ref.current) ref.current.close()
