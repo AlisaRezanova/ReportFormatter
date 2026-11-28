@@ -56,6 +56,7 @@ class Report(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     rule_id: Mapped[int] = mapped_column(ForeignKey("rules.id"))
     filename: Mapped[str]
+    has_title_page: Mapped[bool | None]
     status: Mapped[ReportStatus] = mapped_column(default=ReportStatus.UPLOADED)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -76,5 +77,8 @@ class Issue(Base):
     parameter: Mapped[str]  
     expected: Mapped[str]
     actual: Mapped[str]
+    automatic: Mapped[bool] = mapped_column(default=False, server_default="false")
+    llm_assisted: Mapped[bool | None]
+    location: Mapped[str | None]
 
     report: Mapped["Report"] = relationship(back_populates="issues")

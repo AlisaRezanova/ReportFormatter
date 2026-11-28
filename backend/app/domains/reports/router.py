@@ -1,25 +1,57 @@
 import asyncio
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 from app.db import get_db
 from app.deps import get_current_user
 from app.domains.reports import service
-from app.models import Issue, Report, ReportStatus, Rule, User
-from app.schemas import ReportRead
+from app.domains.rules.router import get_visible_rule
+from app.models import Issue, Report, ReportStatus, User
+from app.schemas import IssueRead, IssueWrite, ReportRead, ReportUpdate
 
 
 router = APIRouter(prefix='/reports', tags=['reports'])
+DOCX_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
 
 
-async def get_owned_report(db: AsyncSession, report_id: int, user: User) -> Report:
-    report = await db.get(Report, report_id)
-    if report is None or report.owner_id != user.id:
+async def get_owned_report(
+    db: AsyncSession, report_id: int, user: User, *, lock: bool = False
+) -> Report:
+    query = select(Report).where(Report.id == report_id, Report.owner_id == user.id)
+    if lock:
+        query = query.with_for_update()
+    report = await db.scalar(query)
+    if report is None:
         raise HTTPException(status_code=404, detail='Report not found')
     return report
+
+
+def get_source(report: Report):
+    path = service.upload_path(report.id)
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail='File not found')
+    return path
+
+
+def pdf_response(data: bytes) -> Response:
+    return Response(data, media_type='application/pdf', headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/preview', response_class=Response)
+async def preview_document(file: UploadFile, user: User = Depends(get_current_user)):
+    if not (file.filename or '').lower().endswith('.docx'):
+        raise HTTPException(status_code=400, detail='Only .docx files are supported')
+    try:
+        return pdf_response(await service.preview_upload(file, user.id))
+    except service.InvalidDocument as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except service.PreviewUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get('', response_model=list[ReportRead])
@@ -30,7 +62,7 @@ async def list_reports(
     query = (
         select(Report)
         .where(Report.owner_id == user.id)
-        .order_by(Report.created_at.desc())
+        .order_by(Report.created_at.desc(), Report.id.desc())
     )
     return (await db.scalars(query)).all()
 
@@ -39,29 +71,35 @@ async def list_reports(
 async def create_report(
     file: UploadFile,
     rule_id: int = Form(...),
+    has_title_page: bool | None = Form(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    filename = file.filename or ''
+    filename = (file.filename or '').replace(chr(92), '/').rsplit('/', 1)[-1].strip()
     if not filename.lower().endswith('.docx'):
         raise HTTPException(status_code=400, detail='Only .docx files are supported')
 
-    rule = await db.get(Rule, rule_id)
-    if rule is None or rule.owner_id not in (None, user.id):
-        raise HTTPException(status_code=404, detail='Rule not found')
-
-    report = Report(owner_id=user.id, rule_id=rule_id, filename=filename)
+    await get_visible_rule(db, rule_id, user)
+    report = Report(
+        owner_id=user.id, rule_id=rule_id, filename=filename, has_title_page=has_title_page, issues=[],
+    )
     db.add(report)
-    await db.flush()  # нужен report.id для имени файла на диске
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail='The rule or account no longer exists')
 
-    path = await service.save_upload(report.id, file)
-    items = await asyncio.to_thread(service.check_document, path, rule)
-    # Issue добавляем через report_id, а не через report.issues: в async-сессии
-    # обращение к невыгруженной коллекции вызвало бы ленивую загрузку.
-    db.add_all([Issue(report_id=report.id, **item) for item in items])
-    report.status = ReportStatus.CHECKED
-    await db.commit()
-    await db.refresh(report)  # подтягивает created_at и issues (lazy="selectin")
+    report_id = report.id
+    try:
+        await service.save_upload(report_id, file, user.id)
+        await db.commit()
+    except service.InvalidDocument as exc:
+        service.delete_upload(report_id)
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except BaseException:
+        service.delete_upload(report_id)
+        raise
     return report
 
 
@@ -74,21 +112,95 @@ async def get_report(
     return await get_owned_report(db, report_id, user)
 
 
+@router.patch('/{report_id}', response_model=ReportRead)
+async def update_report(
+    report_id: int,
+    data: ReportUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    report = await get_owned_report(db, report_id, user, lock=True)
+    if data.filename is not None:
+        report.filename = data.filename
+    if 'has_title_page' in data.model_fields_set and report.has_title_page != data.has_title_page:
+        report.has_title_page = data.has_title_page
+        report.issues = [issue for issue in report.issues if not issue.automatic]
+        report.status = ReportStatus.UPLOADED
+    await db.commit()
+    return report
+
+
+@router.get('/{report_id}/file')
+async def get_report_file(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    report = await get_owned_report(db, report_id, user)
+    return FileResponse(get_source(report), filename=report.filename, media_type=DOCX_TYPE)
+
+
+@router.get('/{report_id}/preview', response_class=Response)
+async def get_report_preview(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    # Serialize conversion and deletion for the same saved report.
+    report = await get_owned_report(db, report_id, user, lock=True)
+    source = get_source(report)
+    try:
+        return pdf_response(await asyncio.to_thread(service.get_report_pdf, source, user.id))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail='File not found') from exc
+    except service.InvalidDocument as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except service.PreviewUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post('/{report_id}/check', response_model=ReportRead)
+async def check_report(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    report = await get_owned_report(db, report_id, user, lock=True)
+    source = get_source(report)
+    try:
+        items = await asyncio.to_thread(service.check_document, source, report.rule, report.has_title_page)
+    except (service.InvalidDocument, service.CoverBoundaryNotFound) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    manual_issues = [issue for issue in report.issues if not issue.automatic]
+    report.issues = manual_issues + [Issue(automatic=True, **item) for item in items]
+    report.status = ReportStatus.CHECKED
+    await db.commit()
+    return report
+
+
 @router.post('/{report_id}/format')
 async def format_report(
     report_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    report = await get_owned_report(db, report_id, user)
-    source = service.upload_path(report.id)
-    if not source.exists():
-        raise HTTPException(status_code=404, detail='File not found')
-
-    result = await asyncio.to_thread(service.format_document, source, report.rule)
-    report.status = ReportStatus.FIXED
-    await db.commit()
-    return FileResponse(result, filename=report.filename)
+    report = await get_owned_report(db, report_id, user, lock=True)
+    source = get_source(report)
+    try:
+        result = await asyncio.to_thread(service.format_document, source, report.rule, report.has_title_page)
+    except (service.InvalidDocument, service.CoverBoundaryNotFound) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        report.status = ReportStatus.FIXED
+        await db.commit()
+    except BaseException:
+        result.path.unlink(missing_ok=True)
+        raise
+    return FileResponse(
+        result.path, filename=report.filename, media_type=DOCX_TYPE,
+        headers={'X-Report-Missing-Sections': ','.join(result.missing_sections)} if result.missing_sections else None,
+        background=BackgroundTask(result.path.unlink, missing_ok=True),
+    )
 
 
 @router.delete('/{report_id}', status_code=204)
@@ -97,7 +209,84 @@ async def delete_report(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    report = await get_owned_report(db, report_id, user)
+    report = await get_owned_report(db, report_id, user, lock=True)
     await db.delete(report)
     await db.commit()
     service.delete_upload(report_id)
+
+
+async def get_report_issue(
+    db: AsyncSession, report_id: int, issue_id: int, user: User
+) -> Issue:
+    query = (
+        select(Issue)
+        .join(Issue.report)
+        .where(Issue.id == issue_id, Issue.report_id == report_id, Report.owner_id == user.id)
+    )
+    issue = await db.scalar(query)
+    if issue is None:
+        raise HTTPException(status_code=404, detail='Issue not found')
+    return issue
+
+
+@router.get('/{report_id}/issues', response_model=list[IssueRead])
+async def list_issues(
+    report_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    report = await get_owned_report(db, report_id, user)
+    return report.issues
+
+
+@router.get('/{report_id}/issues/{issue_id}', response_model=IssueRead)
+async def get_issue(
+    report_id: int,
+    issue_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return await get_report_issue(db, report_id, issue_id, user)
+
+
+@router.post('/{report_id}/issues', response_model=IssueRead, status_code=201)
+async def create_issue(
+    report_id: int,
+    data: IssueWrite,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    report = await get_owned_report(db, report_id, user, lock=True)
+    issue = Issue(report_id=report.id, **data.model_dump())
+    db.add(issue)
+    await db.commit()
+    return issue
+
+
+@router.put('/{report_id}/issues/{issue_id}', response_model=IssueRead)
+async def update_issue(
+    report_id: int,
+    issue_id: int,
+    data: IssueWrite,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await get_owned_report(db, report_id, user, lock=True)
+    issue = await get_report_issue(db, report_id, issue_id, user)
+    for field, value in data.model_dump().items():
+        setattr(issue, field, value)
+    await db.commit()
+    return issue
+
+
+@router.delete('/{report_id}/issues/{issue_id}', status_code=204)
+async def delete_issue(
+    report_id: int,
+    issue_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await get_owned_report(db, report_id, user, lock=True)
+    issue = await get_report_issue(db, report_id, issue_id, user)
+    await db.delete(issue)
+    await db.commit()

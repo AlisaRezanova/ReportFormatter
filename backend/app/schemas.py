@@ -1,6 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from app.models import ReportStatus
 
@@ -9,9 +11,26 @@ class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-class UserCreate(BaseModel):
+class UserCredentials(BaseModel):
     email: str
-    password: str  
+    password: SecretStr
+
+
+Email = Annotated[str, StringConstraints(
+    strip_whitespace=True, max_length=254, pattern=r'^[^\s@]+@[^\s@]+\.[^\s@]+$'
+)]
+NewPassword = Annotated[SecretStr, Field(min_length=8, max_length=1024)]
+
+
+class UserCreate(UserCredentials):
+    email: Email
+    password: NewPassword
+
+
+class UserUpdate(BaseModel):
+    email: Email | None = None
+    password: NewPassword | None = None
+    current_password: SecretStr
 
 
 class UserRead(ORMModel):
@@ -52,21 +71,45 @@ class RuleRead(RuleBase, ORMModel):
     owner_id: int | None
 
 
-class ReportCreate(BaseModel):
-    rule_id: int  
-    
+class ReportUpdate(BaseModel):
+    filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6)] | None = None
+    has_title_page: bool | None = None
+
+    @field_validator('filename')
+    @classmethod
+    def validate_filename(cls, value: str | None) -> str | None:
+        if value is not None and (
+            not value.lower().endswith('.docx') or any(char in value for char in '/\\\r\n\x00')
+        ):
+            raise ValueError('Enter a .docx filename')
+        return value
+
+
+IssueText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+class IssueWrite(BaseModel):
+    parameter: IssueText
+    expected: IssueText
+    actual: IssueText
+
 
 class IssueRead(ORMModel):
     id: int
+    report_id: int
     parameter: str
     expected: str
     actual: str
+    automatic: bool
+    llm_assisted: bool | None
+    location: str | None
 
 
 class ReportRead(ORMModel):
     id: int
     filename: str
+    has_title_page: bool | None
     status: ReportStatus
     rule_id: int
     created_at: datetime
-    issues: list[IssueRead] = []
+    issues: list[IssueRead] = Field(default_factory=list)
