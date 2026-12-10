@@ -59,10 +59,8 @@ class Report(Base):
     has_title_page: Mapped[bool | None]
     status: Mapped[ReportStatus] = mapped_column(default=ReportStatus.UPLOADED)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-
+    
     owner: Mapped["User"] = relationship(back_populates="reports")
-    # lazy="selectin": в async-сессии ленивая подгрузка невозможна,
-    # связанные объекты грузятся сразу вторым запросом.
     rule: Mapped["Rule"] = relationship(lazy="selectin")
     issues: Mapped[list["Issue"]] = relationship(
         back_populates="report", cascade="all, delete-orphan", lazy="selectin"

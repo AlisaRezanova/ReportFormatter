@@ -1,5 +1,3 @@
-"""Find, complete and separate the report's sections."""
-
 import re
 from collections import deque
 from dataclasses import dataclass

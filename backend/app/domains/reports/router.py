@@ -146,7 +146,6 @@ async def get_report_preview(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    # Serialize conversion and deletion for the same saved report.
     report = await get_owned_report(db, report_id, user, lock=True)
     source = get_source(report)
     try:

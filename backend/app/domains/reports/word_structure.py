@@ -1,5 +1,3 @@
-"""Identify the roles that determine which rule applies to each DOCX block."""
-
 import re
 from dataclasses import dataclass, replace
 

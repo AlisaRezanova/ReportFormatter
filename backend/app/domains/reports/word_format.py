@@ -1,5 +1,3 @@
-"""Check and correct measurable DOCX formatting."""
-
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -261,7 +259,7 @@ def document_paragraphs(document, fix=False, cover=None):
             continue
         if node.tag == qn("w:p"):
             yield Paragraph(node, document), f"Блок {index}"
-        for nested, element in enumerate(node.xpath(".//w:p"), 1):
+        for nested, element in enumerate(node.iterdescendants(qn("w:p")), 1):
             yield Paragraph(element, document), f"Блок {index}, вложенный абзац {nested}"
     labels = {
         RELATIONSHIP_TYPE.HEADER: "Верхний колонтитул",

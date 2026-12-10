@@ -34,6 +34,5 @@ def create_access_token(user_id: int) -> str:
 
 
 def decode_access_token(token: str) -> int:
-    """Возвращает id пользователя или бросает jwt.PyJWTError."""
     payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
     return int(payload["sub"])

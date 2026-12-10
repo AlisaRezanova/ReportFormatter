@@ -1,5 +1,3 @@
-"""Shared JSON requests to the configured document model."""
-
 import json
 import logging
 

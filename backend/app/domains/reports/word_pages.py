@@ -1,5 +1,3 @@
-"""Cover-page boundaries and page-number fields in Word documents."""
-
 import re
 from copy import deepcopy
 from dataclasses import dataclass

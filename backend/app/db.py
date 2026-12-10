@@ -3,7 +3,7 @@ from sqlalchemy.orm import DeclarativeBase
 
 from app.config import settings
 
-# Alembic использует settings.database_url (psycopg2), приложение - asyncpg.
+
 async_url = settings.database_url.replace('postgresql://', 'postgresql+asyncpg://', 1)
 
 engine = create_async_engine(async_url)

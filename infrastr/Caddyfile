@@ -1,0 +1,26 @@
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		X-Frame-Options SAMEORIGIN
+		-Server
+	}
+
+	@api path /api /api/*
+	handle @api {
+		header Cache-Control "no-store"
+		reverse_proxy backend:8000
+	}
+
+	handle {
+		root * /srv
+		route {
+			try_files {path} /index.html
+			@html path /index.html
+			header @html Cache-Control "no-cache"
+			file_server
+		}
+	}
+}
