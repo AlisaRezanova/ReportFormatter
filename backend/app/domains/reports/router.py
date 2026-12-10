@@ -5,12 +5,13 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.background import BackgroundTask
 
 from app.db import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, get_download_user
+from .operations import check_contents, format_contents
 from app.domains.reports import service
 from app.domains.rules.router import get_visible_rule
+from app.domains.folders.router import lock_folder_tree, owned_folder
 from app.models import Issue, Report, ReportStatus, User
 from app.schemas import IssueRead, IssueWrite, ReportRead, ReportUpdate
 
@@ -72,6 +73,7 @@ async def create_report(
     file: UploadFile,
     rule_id: int = Form(...),
     has_title_page: bool | None = Form(None),
+    folder_id: int | None = Form(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -79,9 +81,11 @@ async def create_report(
     if not filename.lower().endswith('.docx'):
         raise HTTPException(status_code=400, detail='Only .docx files are supported')
 
+    await lock_folder_tree(db, user)
+    await owned_folder(db, folder_id, user)
     await get_visible_rule(db, rule_id, user)
     report = Report(
-        owner_id=user.id, rule_id=rule_id, filename=filename, has_title_page=has_title_page, issues=[],
+        owner_id=user.id, rule_id=rule_id, filename=filename, has_title_page=has_title_page, folder_id=folder_id, issues=[],
     )
     db.add(report)
     try:
@@ -119,13 +123,19 @@ async def update_report(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    if 'folder_id' in data.model_fields_set:
+        await lock_folder_tree(db, user)
+        await owned_folder(db, data.folder_id, user)
     report = await get_owned_report(db, report_id, user, lock=True)
+    if 'folder_id' in data.model_fields_set:
+        report.folder_id = data.folder_id
     if data.filename is not None:
         report.filename = data.filename
     if 'has_title_page' in data.model_fields_set and report.has_title_page != data.has_title_page:
         report.has_title_page = data.has_title_page
         report.issues = [issue for issue in report.issues if not issue.automatic]
         report.status = ReportStatus.UPLOADED
+        report.formatted_version = None
     await db.commit()
     return report
 
@@ -165,15 +175,10 @@ async def check_report(
     user: User = Depends(get_current_user),
 ):
     report = await get_owned_report(db, report_id, user, lock=True)
-    source = get_source(report)
     try:
-        items = await asyncio.to_thread(service.check_document, source, report.rule, report.has_title_page)
+        await check_contents(db, report)
     except (service.InvalidDocument, service.CoverBoundaryNotFound) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    manual_issues = [issue for issue in report.issues if not issue.automatic]
-    report.issues = manual_issues + [Issue(automatic=True, **item) for item in items]
-    report.status = ReportStatus.CHECKED
-    await db.commit()
     return report
 
 
@@ -184,22 +189,23 @@ async def format_report(
     user: User = Depends(get_current_user),
 ):
     report = await get_owned_report(db, report_id, user, lock=True)
-    source = get_source(report)
     try:
-        result = await asyncio.to_thread(service.format_document, source, report.rule, report.has_title_page)
+        result = await format_contents(db, report)
     except (service.InvalidDocument, service.CoverBoundaryNotFound) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    try:
-        report.status = ReportStatus.FIXED
-        await db.commit()
-    except BaseException:
-        result.path.unlink(missing_ok=True)
-        raise
     return FileResponse(
         result.path, filename=report.filename, media_type=DOCX_TYPE,
         headers={'X-Report-Missing-Sections': ','.join(result.missing_sections)} if result.missing_sections else None,
-        background=BackgroundTask(result.path.unlink, missing_ok=True),
     )
+
+
+@router.get('/{report_id}/formatted')
+async def download_formatted(report_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_download_user)):
+    report = await get_owned_report(db, report_id, user, lock=True)
+    path = service.formatted_path(report.id, report.formatted_version) if report.formatted_version else None
+    if path is None or not path.is_file():
+        raise HTTPException(404, 'Исправленная копия не найдена. Сформируйте ее заново')
+    return FileResponse(path, filename='formatted_' + report.filename, media_type=DOCX_TYPE, headers={'Cache-Control': 'no-store'})
 
 
 @router.delete('/{report_id}', status_code=204)

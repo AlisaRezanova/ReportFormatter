@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, func
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -16,14 +16,37 @@ class ReportStatus(str, enum.Enum):
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True, index=True)
     password_hash: Mapped[str]
+    role: Mapped[str] = mapped_column(default="user", server_default="user")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
     reports: Mapped[list["Report"]] = relationship(back_populates="owner")
     rules: Mapped[list["Rule"]] = relationship(back_populates="owner")
+
+
+class Folder(Base):
+    __tablename__ = "folders"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("folders.id"), index=True)
+    name: Mapped[str]
+
+
+class MCPToken(Base):
+    __tablename__ = "mcp_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str]
+    token_hash: Mapped[str] = mapped_column(unique=True)
+    prefix: Mapped[str]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    expires_at: Mapped[datetime]
 
 
 class Rule(Base):
@@ -32,6 +55,11 @@ class Rule(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     name: Mapped[str]
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("folders.id"), index=True)
+    # NULL keeps the established behavior of manually created/legacy profiles.
+    requirements: Mapped[list[dict] | None] = mapped_column(JSON)
+    checks: Mapped[dict | None] = mapped_column(JSON)
+    source_name: Mapped[str | None]
 
     margin_left: Mapped[float] = mapped_column(default=3)
     margin_right: Mapped[float] = mapped_column(default=1.5)
@@ -49,6 +77,22 @@ class Rule(Base):
     owner: Mapped["User | None"] = relationship(back_populates="rules")
 
 
+class RuleDraft(Base):
+    __tablename__ = "rule_drafts"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str]
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("folders.id"), index=True)
+    source_name: Mapped[str]
+    source_kind: Mapped[str]
+    requirements: Mapped[list[dict]] = mapped_column(JSON)
+    fragments: Mapped[list[dict]] = mapped_column(JSON)
+    warnings: Mapped[list[str]] = mapped_column(JSON)
+    checks: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
 class Report(Base):
     __tablename__ = "reports"
 
@@ -56,6 +100,8 @@ class Report(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     rule_id: Mapped[int] = mapped_column(ForeignKey("rules.id"))
     filename: Mapped[str]
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("folders.id"), index=True)
+    formatted_version: Mapped[str | None]
     has_title_page: Mapped[bool | None]
     status: Mapped[ReportStatus] = mapped_column(default=ReportStatus.UPLOADED)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -65,6 +111,10 @@ class Report(Base):
     issues: Mapped[list["Issue"]] = relationship(
         back_populates="report", cascade="all, delete-orphan", lazy="selectin"
     )
+
+    @property
+    def formatted_available(self):
+        return self.formatted_version is not None
 
 
 class Issue(Base):
@@ -78,5 +128,7 @@ class Issue(Base):
     automatic: Mapped[bool] = mapped_column(default=False, server_default="false")
     llm_assisted: Mapped[bool | None]
     location: Mapped[str | None]
+    kind: Mapped[str] = mapped_column(default="error", server_default="error")
+    related: Mapped[list[dict] | None] = mapped_column(JSON)
 
     report: Mapped["Report"] = relationship(back_populates="issues")

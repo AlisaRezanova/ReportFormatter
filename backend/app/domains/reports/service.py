@@ -9,7 +9,7 @@ from threading import BoundedSemaphore, Lock
 
 from fastapi import UploadFile
 
-from .word_format import MAX_DOCX_EXPANDED_BYTES, InvalidDocument, check_document, format_document, open_document
+from .word_format import MAX_DOCX_EXPANDED_BYTES, FormattedDocument, InvalidDocument, check_document, format_document, open_document
 from .word_pages import CoverBoundaryNotFound
 
 
@@ -60,6 +60,12 @@ def delete_upload(report_id: int) -> None:
     source.unlink(missing_ok=True)
     for path in source.parent.glob(f'{source.stem}.*.preview.pdf'):
         path.unlink(missing_ok=True)
+    for path in source.parent.glob(f'{report_id}.*.formatted.docx'):
+        path.unlink(missing_ok=True)
+
+
+def formatted_path(report_id: int, version: str) -> Path:
+    return UPLOAD_DIR / f'{report_id}.{version}.formatted.docx'
 
 
 def preview_path(source: Path) -> Path:

@@ -9,6 +9,8 @@ import RulesPage from './pages/RulesPage.jsx'
 import ReportsPage from './pages/ReportsPage.jsx'
 import LoginPage from './pages/LoginPage.jsx'
 import ProfilePage from './pages/ProfilePage.jsx'
+import RuleReviewPage from './pages/RuleReviewPage.jsx'
+import AdminPage from './pages/AdminPage.jsx'
 
 export default function App() {
   const location = useLocation()
@@ -71,8 +73,12 @@ export default function App() {
         <Route path="/" element={<FormatPage onPick={setFile} />} />
         <Route path="/editor" element={protect(<EditorPage file={file} />)} />
         <Route path="/rules" element={protect(<RulesPage />)} />
+        <Route path="/rules/import" element={protect(<RuleReviewPage />)} />
+        <Route path="/rules/drafts/:draftId" element={protect(<RuleReviewPage />)} />
+        <Route path="/rules/:profileId/review" element={protect(<RuleReviewPage />)} />
         <Route path="/reports" element={protect(<ReportsPage />)} />
         <Route path="/profile" element={protect(<ProfilePage user={user} onUpdate={setUser} onDelete={signOut} />)} />
+        <Route path="/admin" element={protect(user?.role === 'admin' ? <AdminPage /> : <main className="rules-page"><h1>Доступ ограничен</h1><p>Этот раздел доступен администратору.</p></main>)} />
         <Route
           path="/login"
           element={user

@@ -56,7 +56,8 @@ async function request(path, { method = 'GET', data, form, blob, raw, anonymous,
     const fallback = response.status === 422
       ? 'Проверьте введенные данные'
       : 'Сервер не смог выполнить запрос'
-    throw new Error(messages[body?.detail] ?? fallback)
+    const detail = body?.detail
+    throw new Error(messages[detail] ?? (typeof detail === 'string' && /[А-Яа-я]/.test(detail) ? detail : fallback))
   }
 
   if (raw) return response
@@ -75,6 +76,10 @@ export const register = (data) => request('/auth/register', { method: 'POST', da
 export const getProfile = () => request('/auth/me')
 export const updateProfile = (data) => request('/auth/me', { method: 'PATCH', data })
 export const deleteProfile = () => request('/auth/me', { method: 'DELETE' })
+export const getAdminOverview = () => request('/admin')
+export const getMcpTokens = () => request('/mcp-tokens')
+export const createMcpToken = (name) => request('/mcp-tokens', { method: 'POST', data: { name } })
+export const revokeMcpToken = (id) => request(`/mcp-tokens/${id}`, { method: 'DELETE' })
 
 function createListCache(path) {
   const listeners = new Set()
@@ -135,6 +140,13 @@ function createListCache(path) {
       session = undefined
       notify()
     },
+    invalidate() {
+      const current = currentSession()
+      current.revision += 1
+      current.items = null
+      notify()
+      return refresh()
+    },
     async mutate(write, update) {
       const current = currentSession()
       const result = await write()
@@ -155,16 +167,19 @@ function createListCache(path) {
 
 export const rulesList = createListCache('/rules')
 export const reportsList = createListCache('/reports')
+export const foldersList = createListCache('/folders')
 
 function clearLists() {
   rulesList.clear()
   reportsList.clear()
+  foldersList.clear()
   previewSession?.controller.abort()
   previewSession = undefined
 }
 
 export const getRules = rulesList.refresh
 export const getReports = reportsList.refresh
+export const getFolders = foldersList.refresh
 
 const replaceItem = (items, item) => items.map((current) => current.id === item.id ? item : current)
 const removeItem = (items, id) => items.filter((item) => item.id !== id)
@@ -172,7 +187,35 @@ const appendItem = (items, item) => items.some((current) => current.id === item.
   ? replaceItem(items, item)
   : [...items, item]
 
+export const createFolder = (data) => foldersList.mutate(() => request('/folders', { method: 'POST', data }), appendItem)
+export const updateFolder = (id, data) => foldersList.mutate(() => request(`/folders/${id}`, { method: 'PATCH', data }), replaceItem)
+export async function deleteFolder(id) {
+  await request(`/folders/${id}`, { method: 'DELETE' })
+  await Promise.all([foldersList.invalidate(), reportsList.invalidate(), rulesList.invalidate()])
+}
+export const moveRule = (id, folderId) => rulesList.mutate(
+  () => request(`/rules/${id}/folder`, { method: 'PATCH', data: { folder_id: folderId } }), replaceItem,
+)
+export const moveRuleDraft = (id, folderId) => request(`/rules/drafts/${id}/folder`, { method: 'PATCH', data: { folder_id: folderId } })
+
 export const getRule = (id) => request(`/rules/${id}`)
+export const getRuleDrafts = () => request('/rules/drafts')
+export const getRuleDraft = (id) => request(`/rules/drafts/${id}`)
+export const saveRuleDraft = (id, data) => request(`/rules/drafts/${id}`, { method: 'PUT', data })
+export const deleteRuleDraft = (id) => request(`/rules/drafts/${id}`, { method: 'DELETE' })
+export function extractRule(file, sourceKind, folderId = null) {
+  const form = new FormData()
+  form.append('file', file)
+  form.append('source_kind', sourceKind)
+  if (folderId !== null) form.append('folder_id', folderId)
+  return request('/rules/extract', { method: 'POST', form })
+}
+export const confirmRuleDraft = (id, data) => rulesList.mutate(
+  () => request(`/rules/drafts/${id}/confirm`, { method: 'POST', data }), appendItem,
+)
+export const reviewRule = (id, data) => rulesList.mutate(
+  () => request(`/rules/${id}/review`, { method: 'PUT', data }), replaceItem,
+)
 export const createRule = (data) => rulesList.mutate(
   () => request('/rules', { method: 'POST', data }),
   appendItem,
@@ -188,6 +231,7 @@ export const deleteRule = (id) => rulesList.mutate(
 
 export const getReport = (id) => request(`/reports/${id}`)
 export const getReportFile = (id) => request(`/reports/${id}/file`, { blob: true })
+export const getFormattedReport = (id) => request(`/reports/${id}/formatted`, { blob: true })
 const MAX_PREVIEW_BYTES = 8 * 1024 * 1024
 const MAX_REPORT_PREVIEWS = 6
 let previewSession
@@ -262,14 +306,15 @@ export const formatReport = (id) => reportsList.mutate(
     const missingSections = response.headers.get('X-Report-Missing-Sections')?.split(',') ?? []
     return { blob: await response.blob(), missingSections }
   },
-  (reports) => reports.map((report) => report.id === id ? { ...report, status: 'fixed' } : report),
+  (reports) => reports.map((report) => report.id === id ? { ...report, status: 'fixed', formatted_available: true } : report),
 )
 
-export function createReport(file, ruleId, hasTitlePage = null) {
+export function createReport(file, ruleId, hasTitlePage = null, folderId = null) {
   const form = new FormData()
   form.append('file', file)
   form.append('rule_id', ruleId)
   if (hasTitlePage !== null) form.append('has_title_page', String(hasTitlePage))
+  if (folderId !== null) form.append('folder_id', folderId)
   return reportsList.mutate(
     async () => {
       const session = getPreviewSession()

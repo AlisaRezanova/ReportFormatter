@@ -1,4 +1,5 @@
 import re
+import json
 from collections import defaultdict
 from dataclasses import dataclass, field
 from itertools import islice
@@ -21,7 +22,9 @@ from app.models import Rule
 
 from .word_pages import apply_page_numbers, cover_story_parts, find_cover, page_number_problem, split_cover
 from .word_sections import REQUIRED_TITLES, fill_required_sections, fix_section_gaps, required_sections, section_gaps, set_outline_level
-from .word_structure import CAPTION, HEADING, HEADING_ROLES, is_code, paragraphs_in_table, read_blocks, resolve_uncertain, style_chain
+from .word_structure import HEADING, HEADING_ROLES, is_code, iter_document_blocks, paragraphs_in_table, read_blocks, resolve_uncertain, style_chain
+from .profile_format import check_profile_formatting
+from .word_links import check_document_links
 
 
 MARGIN_FIELDS = {
@@ -227,7 +230,7 @@ def check_document_formatting(document, blocks, rule, fix=False, skip_cover_sect
         if block.role == "uncertain":
             findings.append(issue("paragraph_role", "Уточнить назначение абзаца", block.text[:120], block.location))
             continue
-        if block.role == "title":
+        if block.role in {"title", "toc", "formula", "field"}:
             continue
         elements = paragraphs_in_table(block.element) if block.role == "table" else (block.element,)
         for index, paragraph in enumerate(elements, 1):
@@ -243,7 +246,7 @@ def document_paragraphs(document, fix=False, cover=None):
     body_started = cover is None
     first_body = None
     if cover is not None:
-        first = next(islice(document.iter_inner_content(), cover.first_body_block - 1, None), None)
+        first = next(islice(iter_document_blocks(document), cover.first_body_block - 1, None), None)
         first_body = first._element if first is not None else None
     note_kinds = {
         RELATIONSHIP_TYPE.FOOTNOTES: "footnote",
@@ -450,7 +453,7 @@ class HeadingNumbers:
         num_id = word_property_value(properties, "numId")
         if num_id in (None, "0"):
             return None
-        level = int(word_property_value(properties, "ilvl") or block.level - 1)
+        level = int(word_property_value(properties, "ilvl") or (block.level or 1) - 1)
         if not 0 <= level < 9:
             return None
         instance = next((n for n in self.numbering.num_lst if str(n.numId) == num_id), None)
@@ -576,83 +579,26 @@ def check_headings(document, blocks, fix=False):
     return findings
 
 
-def check_objects(blocks):
-    findings = []
-    object_numbers = {"figure": {}, "table": {}}
-    counts = {"figure": 0, "table": 0}
-    assigned_captions = set()
-    references = set()
-
-    for index, block in enumerate(blocks):
-        if block.role not in counts:
-            continue
-        kind = block.role
-        counts[kind] += 1
-        label = "Рисунок" if kind == "figure" else "Таблица"
-        expected = counts[kind]
-        near = index + (1 if kind == "figure" else -1)
-        caption = blocks[near] if 0 <= near < len(blocks) else None
-        if caption is None or caption.role != f"{kind}_caption":
-            findings.append(issue("caption_missing", f"{label} {expected} – Название", "Подпись отсутствует", block.location))
-            continue
-
-        assigned_captions.add(caption.number)
-        match = CAPTION.match(caption.text)
-        actual = int(match[2]) if match and match[2] else None
-        if actual != expected or not CAPTION_FORMAT.match(caption.text):
-            findings.append(issue("caption_number", f"{label} {expected} – Название", caption.text[:160], caption.location))
-        if actual is not None:
-            if actual in object_numbers[kind]:
-                findings.append(issue("caption_duplicate", f"Уникальный номер {expected}", str(actual), caption.location))
-            object_numbers[kind].setdefault(actual, block.location)
-
-    for block in blocks:
-        if block.role.endswith("_caption") and block.number not in assigned_captions:
-            expected = "Под рисунком" if block.role == "figure_caption" else "Над таблицей"
-            findings.append(issue("caption_position", expected, "Рядом нет соответствующего объекта", block.location))
-        if block.role not in {"body", "table"}:
-            continue
-        elements = (p.text for p in paragraphs_in_table(block.element)) if block.role == "table" else (block.text,)
-        for text in elements:
-            for match in REFERENCE.finditer(text):
-                kind = "figure" if match[1].casefold().startswith("рис") else "table"
-                number = int(match[2])
-                prefix = "рис." if kind == "figure" else "табл."
-                expected = f"({prefix} {number})"
-                surrounding = text[max(0, match.start() - 1):match.end() + 1]
-                surrounding = surrounding.replace("\xa0", " ")
-                if surrounding != expected:
-                    findings.append(issue("reference_format", expected, surrounding.strip(), block.location))
-                else:
-                    references.add((kind, number))
-                if number not in object_numbers[kind]:
-                    findings.append(issue("reference_target", "Ссылка на существующий объект", expected, block.location))
-
-    for kind, numbers in object_numbers.items():
-        for number, location in numbers.items():
-            if (kind, number) not in references:
-                prefix = "рис." if kind == "figure" else "табл."
-                findings.append(issue("reference_missing", f"({prefix} {number})", "Ссылка отсутствует", location))
-    return findings
-
-
 def check_findings(document, blocks, rule, cover):
-    findings = check_document_formatting(document, blocks, rule, skip_cover_section=bool(cover and cover.section_break))
-    findings += check_headings(document, blocks) + check_objects(blocks)
-    for key, section in required_sections(blocks).items():
-        if not section.text:
-            actual = "Текст раздела отсутствует" if section.heading else "Раздел отсутствует"
-            location = section.heading.location if section.heading else "Структура отчета"
-            findings.append(issue("required_section", REQUIRED_TITLES[key], actual, location))
-    for left, right, blanks, expected in section_gaps(blocks):
-        if len(blanks) != expected:
-            location = f"После блока {left.number}"
-            if right:
-                location += f", перед блоком {right.number}"
-            actual = str(len(blanks)) if blanks else "Пустой абзац отсутствует"
-            expected_label = "Один пустой абзац" if expected else "Без пустого абзаца"
-            findings.append(issue("section_spacing", expected_label, actual, location))
-    return findings
+    if rule.requirements is not None:
+        findings = check_profile_formatting(document, blocks, rule, skip_cover_section=bool(cover and cover.section_break))
+    else:
+        findings = check_document_formatting(document, blocks, rule, skip_cover_section=bool(cover and cover.section_break))
+        findings += check_headings(document, blocks)
+        for key, section in required_sections(blocks).items():
+            if not section.text:
+                actual = "Текст раздела отсутствует" if section.heading else "Раздел отсутствует"
+                location = section.heading.location if section.heading else "Структура отчета"
+                findings.append(issue("required_section", REQUIRED_TITLES[key], actual, location))
+        for left, right, blanks, expected in section_gaps(blocks):
+            if len(blanks) != expected:
+                location = f"После блока {left.number}"
+                if right:
+                    location += f", перед блоком {right.number}"
+                actual = str(len(blanks)) if blanks else "Пустой абзац отсутствует"
+                expected_label = "Один пустой абзац" if expected else "Без пустого абзаца"
+                findings.append(issue("section_spacing", expected_label, actual, location))
+    return findings + check_document_links(document, blocks, rule)
 
 
 def check_document(path: Path, rule: Rule, has_title_page: bool | None = None) -> list[dict]:
@@ -666,12 +612,13 @@ def check_document(path: Path, rule: Rule, has_title_page: bool | None = None) -
     else:
         baseline = check_findings(document, blocks, rule, cover)
     # Compare complete findings because a role may affect numbering and references in other blocks.
-    baseline_keys = {tuple(item.values()) for item in baseline}
+    baseline_keys = {json.dumps(item, sort_keys=True, ensure_ascii=False) for item in baseline}
     for item in findings:
-        item["llm_assisted"] = tuple(item.values()) not in baseline_keys
-    findings.extend({**item, "llm_assisted": False} for item in check_uniform_formatting(document, cover=cover))
+        item["llm_assisted"] = json.dumps(item, sort_keys=True, ensure_ascii=False) not in baseline_keys
+    if rule.requirements is None:
+        findings.extend({**item, "llm_assisted": False} for item in check_uniform_formatting(document, cover=cover))
 
-    problem = page_number_problem(document, cover)
+    problem = page_number_problem(document, cover) if rule.requirements is None else None
     if problem:
         expected = "По центру снизу, без номера на титульном листе, далее с 2" if cover else "По центру снизу, начиная с 1"
         findings.append({**issue("page_number", expected, problem, "Колонтитулы"), "llm_assisted": False})
@@ -682,13 +629,19 @@ def format_document(path: Path, rule: Rule, has_title_page: bool | None = None) 
     document = open_document(path)
     cover = find_cover(document, has_title_page)
     blocks = resolve_uncertain(read_blocks(document, cover.first_body_block if cover else 1))
-    split_cover(document, cover)
-    missing_sections = fill_required_sections(document, blocks)
-    check_headings(document, blocks, fix=True)
-    check_document_formatting(document, blocks, rule, fix=True, skip_cover_section=bool(cover))
-    fix_section_gaps(blocks, rule.line_spacing)
-    apply_page_numbers(document, cover)
-    check_uniform_formatting(document, fix=True, cover=cover)
+    missing_sections = ()
+    if rule.requirements is not None:
+        if any(item['scope'] == 'page' and item['decision'] == 'accept' for item in rule.requirements):
+            split_cover(document, cover)
+        check_profile_formatting(document, blocks, rule, fix=True, skip_cover_section=bool(cover and cover.section_break))
+    else:
+        split_cover(document, cover)
+        missing_sections = fill_required_sections(document, blocks)
+        check_headings(document, blocks, fix=True)
+        check_document_formatting(document, blocks, rule, fix=True, skip_cover_section=bool(cover))
+        fix_section_gaps(blocks, rule.line_spacing)
+        apply_page_numbers(document, cover)
+        check_uniform_formatting(document, fix=True, cover=cover)
     with NamedTemporaryFile(prefix="formatted-", suffix=".docx", delete=False) as output:
         result = Path(output.name)
         try:

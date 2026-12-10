@@ -12,7 +12,7 @@ from app.config import settings
 from .word_llm import request_document_json
 
 
-CAPTION = re.compile(r"^(рисунок|таблица)\s*(\d+)?(?=\s|[.–—:-]|$)", re.IGNORECASE)
+CAPTION = re.compile(r"^(рисунок|таблица)\s*(\d+(?:\.\d+)*)?(?=\s|[.–—:-]|$)", re.IGNORECASE)
 HEADING = re.compile(r"^(\d+(?:\.\d+)*)([.)]?)\s+(\S.*)$")
 HEADING_STYLE = re.compile(r"^(heading|заголовок)\s*(\d+)$", re.IGNORECASE)
 STRUCTURAL_TITLES = {
@@ -53,7 +53,7 @@ class Block:
 
     @property
     def text(self) -> str:
-        return self.element.text.strip() if isinstance(self.element, Paragraph) else ""
+        return paragraph_text(self.element).strip() if isinstance(self.element, Paragraph) else ""
 
     @property
     def location(self) -> str:
@@ -66,6 +66,18 @@ def style_chain(style):
         seen.add(style.style_id)
         yield style
         style = style.base_style
+
+
+def paragraph_text(paragraph):
+    # python-docx omits cached text inside fldSimple. Keep field instructions out.
+    parts = []
+    for node in paragraph._p.iter():
+        if node.tag not in {qn('w:t'), qn('w:tab'), qn('w:br')}:
+            continue
+        if next(node.iterancestors(qn('w:p')), None) is not paragraph._p:
+            continue
+        parts.append(node.text or '' if node.tag == qn('w:t') else '\t' if node.tag == qn('w:tab') else '\n')
+    return ''.join(parts)
 
 
 def paragraphs_in_table(table: Table):
@@ -119,9 +131,15 @@ def heading_name(text: str) -> str:
 
 
 def classify_paragraph(paragraph: Paragraph, number: int) -> Block:
-    text = paragraph.text.strip()
+    text = paragraph_text(paragraph).strip()
+    if paragraph._p.xpath('.//m:oMath | .//m:oMathPara'):
+        return Block(number, paragraph, "formula")
+    if re.fullmatch(r"(?:toc|оглавление|содержание)\s*[1-9]", paragraph.style.name, re.I):
+        return Block(number, paragraph, "toc")
     if not text and paragraph._p.xpath(".//pic:pic | .//w:pict"):
         return Block(number, paragraph, "figure")
+    if not text and paragraph._p.xpath('.//w:fldChar | .//w:instrText | .//w:fldSimple | .//w:bookmarkStart'):
+        return Block(number, paragraph, "field")
     if not text:
         return Block(number, paragraph, "empty")
 
@@ -240,9 +258,22 @@ def resolve_uncertain(blocks: list[Block]) -> list[Block]:
     return resolved
 
 
+def iter_document_blocks(document):
+    """Include Word content controls (notably automatic TOCs) in document order."""
+    def walk(node):
+        for child in node:
+            if child.tag == qn('w:p'):
+                yield Paragraph(child, document)
+            elif child.tag == qn('w:tbl'):
+                yield Table(child, document)
+            elif child.tag in {qn('w:sdt'), qn('w:sdtContent')}:
+                yield from walk(child)
+    yield from walk(document.element.body)
+
+
 def read_blocks(document: Document, first_block: int = 1) -> list[Block]:
     result = []
-    for number, element in enumerate(document.iter_inner_content(), 1):
+    for number, element in enumerate(iter_document_blocks(document), 1):
         if number < first_block:
             continue
         if isinstance(element, Table):
@@ -259,4 +290,37 @@ def read_blocks(document: Document, first_block: int = 1) -> list[Block]:
             block.role = "figure_caption"
         elif caption[1].casefold() == "таблица" and index + 1 < len(result) and result[index + 1].role == "table":
             block.role = "table_caption"
+    # Textual TOC entries must not become real headings or ordinary paragraphs.
+    in_toc = False
+    bibliography = False
+    for block in result:
+        title = heading_name(block.text)
+        if title in {'содержание', 'оглавление'}:
+            in_toc = True
+            continue
+        if in_toc:
+            if block.role == 'field':
+                continue
+            if block.role == 'toc' or re.search(r'(?:\t|\.{2,}|…+| {2,})\s*\d+\s*$', block.text):
+                block.role = 'toc'
+                continue
+            if block.role not in HEADING_ROLES and re.search(r'\s+\d+\s*$', block.text):
+                block.role = 'toc_unsupported'
+                continue
+            in_toc = False
+        if title in {'список литературы', 'список источников', 'список использованных источников'}:
+            bibliography = True
+            continue
+        if bibliography:
+            if block.role in HEADING_ROLES:
+                bibliography = False
+            elif isinstance(block.element, Paragraph):
+                block.role = 'bibliography_entry'
+        if block.role in {'body', 'uncertain'} and re.search(r'\([^()]+\)\s*$', block.text) and re.search(r'[=≈≡]', block.text):
+            block.role = 'formula'
+    from .word_fields import read_fields
+    _, toc_paragraphs, _, _ = read_fields(result)
+    for block in result:
+        if isinstance(block.element, Paragraph) and block.element._p in toc_paragraphs and heading_name(block.text) not in {'содержание', 'оглавление'}:
+            block.role = 'toc'
     return result

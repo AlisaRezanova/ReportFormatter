@@ -1,9 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Link } from 'react-router-dom'
-import { deleteReport, getReports, reportsList } from '../api.js'
+import { Link, useSearchParams } from 'react-router-dom'
+import { deleteReport, foldersList, getFolders, getFormattedReport, getReports, reportsList, updateReport } from '../api.js'
 import Modal from '../components/Modal.jsx'
 import IssueSource from '../components/IssueSource.jsx'
 import { getIssueParameterLabel } from '../reportIssues.js'
+import FolderBrowser from '../components/FolderBrowser.jsx'
+import MoveToFolder from '../components/MoveToFolder.jsx'
+import { folderFromParams } from '../folders.js'
 
 const statuses = {
   uploaded: { label: 'Загружен', icon: '↑' },
@@ -53,11 +56,15 @@ function ReportDetails({ report, onClose }) {
                 <strong>{getIssueParameterLabel(issue.parameter)}</strong>
                 <IssueSource issue={issue} />
               </div>
+              {issue.kind === 'limitation' && <p className="hint">Ограничение проверки, требуется ручная проверка</p>}
               <dl className="report-fields">
                 <div><dt>Ожидаемое значение</dt><dd>{issue.expected}</dd></div>
                 <div><dt>Фактическое значение</dt><dd>{issue.actual}</dd></div>
                 {issue.location && <div><dt>Место</dt><dd>{issue.location}</dd></div>}
               </dl>
+              {issue.related?.length > 0 && <details className="issue-related"><summary>Связанные элементы ({issue.related.length})</summary>
+                <ul>{issue.related.map((related, index) => <li key={index}><strong>{related.relation}: {related.location}</strong><p>{related.text}</p></li>)}</ul>
+              </details>}
             </li>
           ))}
         </ul>
@@ -72,7 +79,11 @@ function ReportDetails({ report, onClose }) {
 }
 
 export default function ReportsPage() {
+  const [params, setParams] = useSearchParams()
+  const folderId = folderFromParams(params)
   const reports = useSyncExternalStore(reportsList.subscribe, reportsList.getSnapshot)
+  const folders = useSyncExternalStore(foldersList.subscribe, foldersList.getSnapshot) ?? []
+  const visibleReports = reports?.filter((report) => (report.folder_id ?? null) === folderId)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [detailsId, setDetailsId] = useState(null)
@@ -84,6 +95,7 @@ export default function ReportsPage() {
     let active = true
     getReports()
       .catch((err) => { if (active) setLoadError(err.message) })
+    getFolders().catch((err) => { if (active) setLoadError(err.message) })
     return () => { active = false }
   }, [attempt])
 
@@ -111,6 +123,7 @@ export default function ReportsPage() {
 
   return (
     <main className="rules-page" aria-label="Мои отчеты">
+      <FolderBrowser folders={folders} selected={folderId} onSelect={(id) => setParams(id === null ? {} : { folder: id })} />
       <div className="rules-head">
         <Link to="/" className="btn-primary report-link">Загрузить отчет</Link>
       </div>
@@ -122,16 +135,16 @@ export default function ReportsPage() {
         </div>
       )}
       {!reports && !loadError && <p className="rule-card hint" role="status">Загружаем отчеты…</p>}
-      {reports?.length === 0 && (
+      {visibleReports?.length === 0 && (
         <div className="rule-card">
-          <div className="rule-card-head"><h2>Отчетов пока нет</h2></div>
+          <div className="rule-card-head"><h2>В этой папке пока нет отчетов</h2></div>
           <p>Загрузите документ .docx, чтобы начать работу.</p>
         </div>
       )}
 
-      {reports?.length > 0 && (
+      {visibleReports?.length > 0 && (
         <ul className="rule-cards">
-          {reports.map((report) => (
+          {visibleReports.map((report) => (
             <li key={report.id} className="rule-card report-card">
               <div className="rule-card-head">
                 <h2>{report.filename}</h2>
@@ -139,9 +152,19 @@ export default function ReportsPage() {
               </div>
               <p>Загружен <ReportDate value={report.created_at} /></p>
               {(report.status === 'checked' || (report.status === 'fixed' && report.issues.length > 0)) && (
-                <p>Замечаний: {report.issues.length}</p>
+                <p>Замечаний: {report.issues.filter((issue) => issue.kind !== 'limitation').length}
+                  {report.issues.some((issue) => issue.kind === 'limitation') && ` · Ограничений проверки: ${report.issues.filter((issue) => issue.kind === 'limitation').length}`}</p>
               )}
               <div className="report-actions">
+                <MoveToFolder folders={folders} folderId={report.folder_id} name={report.filename} onMove={(id) => updateReport(report.id, { folder_id: id })} />
+                {report.formatted_available && <button type="button" className="btn-secondary" onClick={async () => {
+                  try {
+                    const blob = await getFormattedReport(report.id)
+                    const url = URL.createObjectURL(blob), link = document.createElement('a')
+                    link.href = url; link.download = `formatted_${report.filename}`; link.click()
+                    setTimeout(() => URL.revokeObjectURL(url), 1000)
+                  } catch (err) { setDeleteError({ id: report.id, message: err.message }) }
+                }}>Скачать исправленный DOCX</button>}
                 <button type="button" className="btn-secondary" disabled={deleting === report.id} onClick={() => setDetailsId(report.id)}>
                   Подробнее
                 </button>

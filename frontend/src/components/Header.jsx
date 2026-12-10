@@ -18,6 +18,7 @@ export default function Header({ user, onLogout }) {
           <NavLink to="/rules" className="nav-link">
             ГОСТы
           </NavLink>
+          {user?.role === 'admin' && <NavLink to="/admin" className="nav-link">Администрирование</NavLink>}
         </nav>
         <div className="auth">
           {user ? (

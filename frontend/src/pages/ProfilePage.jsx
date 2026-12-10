@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { deleteProfile, updateProfile } from '../api.js'
+import McpConnections from '../components/McpConnections.jsx'
 
 export default function ProfilePage({ user, onUpdate, onDelete }) {
   const [email, setEmail] = useState(user.email)
@@ -51,6 +52,7 @@ export default function ProfilePage({ user, onUpdate, onDelete }) {
     <main className="auth-page">
       <form className="auth-card" onSubmit={save}>
         <h1>Профиль</h1>
+        <p className="hint">Роль: {user.role === 'admin' ? 'Администратор' : 'Пользователь'}</p>
         <label className="field">
           <span>Почта</span>
           <input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
@@ -68,6 +70,7 @@ export default function ProfilePage({ user, onUpdate, onDelete }) {
         <button type="submit" className="btn-primary" disabled={busy}>Сохранить профиль</button>
         <button type="button" className="btn-secondary" disabled={busy} onClick={remove}>Удалить аккаунт</button>
       </form>
+      <McpConnections />
     </main>
   )
 }

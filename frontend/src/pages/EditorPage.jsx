@@ -5,10 +5,12 @@ import PdfPreview from '../components/PdfPreview.jsx'
 import RuleForm from '../components/RuleForm.jsx'
 import {
   checkReport, createIssue, createReport, createRule, deleteIssue, deleteReport,
-  formatReport, getReport, getRules, rulesList, updateIssue, updateReport,
+  foldersList, formatReport, getFolders, getFormattedReport, getReport, getRules, rulesList, updateIssue, updateReport,
 } from '../api.js'
 import { getIssueParameterLabel, REQUIRED_SECTION_LABELS } from '../reportIssues.js'
 import IssueSource from '../components/IssueSource.jsx'
+import { isSupported } from '../profileRequirements.js'
+import FolderSelect from '../components/FolderSelect.jsx'
 
 function download(blob, name) {
   const url = URL.createObjectURL(blob)
@@ -33,12 +35,14 @@ export default function EditorPage({ file: localFile }) {
   const [loadError, setLoadError] = useState(null)
   const [formatted, setFormatted] = useState(null)
   const [titlePage, setTitlePage] = useState(null)
+  const [folderId, setFolderId] = useState(null)
   const reportReady = Boolean(reportId && String(report?.id) === reportId)
   const file = reportId
     ? (formatted?.id === reportId ? formatted.file : null)
     : localFile
 
   const rules = useSyncExternalStore(rulesList.subscribe, rulesList.getSnapshot) ?? []
+  const folders = useSyncExternalStore(foldersList.subscribe, foldersList.getSnapshot) ?? []
   const [ruleId, setRuleId] = useState(null)
   const [busy, setBusy] = useState(null)
   const [message, setMessage] = useState('')
@@ -62,6 +66,7 @@ export default function EditorPage({ file: localFile }) {
     let active = true
     getRules()
       .catch(() => { if (active) setError('Не удалось загрузить список ГОСТов') })
+    getFolders().catch((err) => { if (active) setError(err.message) })
     return () => { active = false }
   }, [])
 
@@ -89,9 +94,10 @@ export default function EditorPage({ file: localFile }) {
   const selectedRule = report?.rule_id ?? (rules.some((rule) => rule.id === ruleId)
     ? ruleId
     : rules[0]?.id ?? null)
+  const appliedRule = rules.find((rule) => rule.id === selectedRule)
 
   async function handleCreateRule(data) {
-    const rule = await createRule(data)
+    const rule = await createRule({ ...data, folder_id: report?.folder_id ?? folderId })
     setRuleId(rule.id)
     setCreating(false)
   }
@@ -111,7 +117,7 @@ export default function EditorPage({ file: localFile }) {
 
   function handleSave() {
     return run('save', async () => {
-      const saved = await createReport(file, selectedRule, titlePage)
+      const saved = await createReport(file, selectedRule, titlePage, folderId)
       setReport(saved)
       setParams({ report: saved.id }, { replace: true })
       setMessage('Отчет сохранен')
@@ -205,9 +211,21 @@ export default function EditorPage({ file: localFile }) {
           )}
         </fieldset>
 
+        {appliedRule?.requirements != null && <details className="editor-settings">
+          <summary>Принятые требования профиля</summary>
+          <div className="editor-settings-body"><p>Источник: {appliedRule.source_name}</p>
+            <p>Поддерживаемых правил: {appliedRule.requirements.filter((item) => item.decision === 'accept' && isSupported(item)).length}. Незаданные параметры не проверяются и не исправляются.</p>
+            <Link to={`/rules/${appliedRule.id}/review`}>Посмотреть требования и источники</Link>
+          </div>
+        </details>}
+
         <details className="editor-settings">
           <summary>Настройки отчета</summary>
           <div className="editor-settings-body">
+            <FolderSelect folders={folders} value={report ? report.folder_id : folderId} label="Папка отчета" disabled={busy !== null} onChange={(id) => {
+              if (report) run('move', async () => setReport(await updateReport(report.id, { folder_id: id })))
+              else setFolderId(id)
+            }} />
             <label className="field">
               <span>Титульный лист</span>
               <select
@@ -251,13 +269,17 @@ export default function EditorPage({ file: localFile }) {
               {report.issues.length === 0 && <p className="hint">Сохраненных замечаний пока нет.</p>}
               <ul className="issue-list">
                 {report.issues.map((issue) => (
-                  <li key={issue.id} className="issue">
+                  <li key={issue.id} className={`issue${issue.kind === 'limitation' ? ' issue-limitation' : ''}`}>
                     <div className="issue-title">
                       <strong>{getIssueParameterLabel(issue.parameter)}</strong>
                       <IssueSource issue={issue} />
                     </div>
+                    {issue.kind === 'limitation' && <strong className="hint">ⓘ Ограничение проверки</strong>}
                     {issue.location && <span className="hint">{issue.location}</span>}
-                    <span>Сейчас {issue.actual}, нужно {issue.expected}</span>
+                    <span>{issue.kind === 'limitation' ? `${issue.actual}. ${issue.expected}` : `Сейчас ${issue.actual}, нужно ${issue.expected}`}</span>
+                    {issue.related?.length > 0 && <details className="issue-related"><summary>Связанные элементы ({issue.related.length})</summary>
+                      <ul>{issue.related.map((related, index) => <li key={index}><strong>{related.relation}: {related.location}</strong><p>{related.text}</p></li>)}</ul>
+                    </details>}
                     <div className="issue-actions">
                       <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => editIssue(issue)}>
                         Редактировать
@@ -284,6 +306,7 @@ export default function EditorPage({ file: localFile }) {
                 const name = `formatted_${report.filename}`
                 download(blob, name)
                 setFormatted({ id: reportId, file: new File([blob], name, { type: blob.type }) })
+                setReport((current) => ({ ...current, status: 'fixed', formatted_available: true }))
                 setMessage('Копия с исправленным оформлением скачана')
                 const unfilled = missingSections
                   .filter((section) => Object.hasOwn(REQUIRED_SECTION_LABELS, section))
@@ -292,6 +315,9 @@ export default function EditorPage({ file: localFile }) {
                   setError(`Не удалось заполнить ${unfilled.length === 1 ? 'раздел' : 'разделы'} ${unfilled.join(' и ')}.`)
                 }
               })}>Исправить</button>
+              {report.formatted_available && <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run('download', async () => {
+                download(await getFormattedReport(report.id), `formatted_${report.filename}`)
+              })}>Скачать исправленный DOCX</button>}
             </div>
           </>
         ) : (

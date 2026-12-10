@@ -32,6 +32,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-reportformatter}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/${POSTGRES_DB:-reportformatter}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env.production}
+      PUBLIC_BASE_URL: https://${SITE_ADDRESS:?Set SITE_ADDRESS in .env.production}
       # Configure the private connection to Ollama separately before enabling it.
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}

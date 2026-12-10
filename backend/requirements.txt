@@ -11,3 +11,5 @@ python-multipart==0.0.20
 asyncpg==0.31.0
 aiobotocore==3.10.0
 python-docx==1.2.0
+pypdf==7.0.1
+mcp==2.3.0

@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     llm_base_url: str = ""
     llm_model: str = ""
     llm_api_key: SecretStr = SecretStr("")
+    public_base_url: str = 'http://localhost:8000'
 
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
 

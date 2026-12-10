@@ -9,8 +9,14 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
-def request_document_json(system_prompt: str, data: dict | list, *, max_tokens: int, timeout: float) -> dict:
+class DocumentModelUnavailable(RuntimeError):
+    pass
+
+
+def request_document_json(system_prompt: str, data: dict | list, *, max_tokens: int, timeout: float, required: bool = False) -> dict:
     if not settings.llm_base_url or not settings.llm_model:
+        if required:
+            raise DocumentModelUnavailable("Настройте LLM_BASE_URL и LLM_MODEL для разбора методичек")
         return {}
 
     key = settings.llm_api_key.get_secret_value()
@@ -35,5 +41,9 @@ def request_document_json(system_prompt: str, data: dict | list, *, max_tokens: 
         result = json.loads(response.json()["choices"][0]["message"]["content"])
     except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError):
         logger.info("Optional DOCX model request unavailable")
+        if required:
+            raise DocumentModelUnavailable("Модель недоступна или вернула некорректный ответ. Повторите разбор") from None
         return {}
+    if required and not isinstance(result, dict):
+        raise DocumentModelUnavailable("Модель вернула некорректный ответ. Повторите разбор")
     return result if isinstance(result, dict) else {}

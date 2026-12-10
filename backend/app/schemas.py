@@ -5,6 +5,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StringConstraints, field_validator
 
 from app.models import ReportStatus
+from app.domains.rules.profile import CheckOptions, Requirement
 
 
 class ORMModel(BaseModel):
@@ -23,11 +24,13 @@ NewPassword = Annotated[SecretStr, Field(min_length=8, max_length=1024)]
 
 
 class UserCreate(UserCredentials):
+    model_config = ConfigDict(extra='forbid')
     email: Email
     password: NewPassword
 
 
 class UserUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
     email: Email | None = None
     password: NewPassword | None = None
     current_password: SecretStr
@@ -36,6 +39,7 @@ class UserUpdate(BaseModel):
 class UserRead(ORMModel):
     id: int
     email: str
+    role: str
     created_at: datetime  
 
 
@@ -63,17 +67,78 @@ class RuleBase(BaseModel):
 
 
 class RuleCreate(RuleBase):
-    pass
+    checks: CheckOptions | None = None
+    folder_id: int | None = None
 
 
 class RuleRead(RuleBase, ORMModel):
     id: int
     owner_id: int | None
+    requirements: list[Requirement] | None = None
+    checks: CheckOptions | None = None
+    source_name: str | None = None
+    folder_id: int | None = None
+
+
+class DraftRead(ORMModel):
+    id: int
+    name: str
+    source_name: str
+    source_kind: str
+    requirements: list[Requirement]
+    warnings: list[str]
+    checks: CheckOptions
+    created_at: datetime
+    folder_id: int | None = None
+
+
+FolderName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=r'^[^/\\\r\n\x00]+$')]
+
+
+class FolderCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: FolderName
+    parent_id: int | None = None
+
+
+class FolderUpdate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: FolderName | None = None
+    parent_id: int | None = None
+
+
+class FolderRead(ORMModel):
+    id: int
+    name: str
+    parent_id: int | None
+
+
+class FolderAssignment(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    folder_id: int | None
+
+
+class MCPTokenCreate(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class MCPTokenRead(ORMModel):
+    id: int
+    name: str
+    prefix: str
+    created_at: datetime
+    expires_at: datetime
+
+
+class MCPTokenCreated(MCPTokenRead):
+    token: str
 
 
 class ReportUpdate(BaseModel):
     filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6)] | None = None
     has_title_page: bool | None = None
+    folder_id: int | None = None
 
     @field_validator('filename')
     @classmethod
@@ -103,6 +168,8 @@ class IssueRead(ORMModel):
     automatic: bool
     llm_assisted: bool | None
     location: str | None
+    kind: str = "error"
+    related: list[dict] | None = None
 
 
 class ReportRead(ORMModel):
@@ -112,4 +179,6 @@ class ReportRead(ORMModel):
     status: ReportStatus
     rule_id: int
     created_at: datetime
+    folder_id: int | None = None
+    formatted_available: bool = False
     issues: list[IssueRead] = Field(default_factory=list)

@@ -8,7 +8,7 @@
 		-Server
 	}
 
-	@api path /api /api/*
+	@api path /api /api/* /mcp /mcp/*
 	handle @api {
 		header Cache-Control "no-store"
 		reverse_proxy backend:8000

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_db
 from app.deps import get_current_user
 from app.domains.reports.service import delete_upload
-from app.models import Issue, Report, Rule, User
+from app.models import Folder, Issue, MCPToken, Report, Rule, RuleDraft, User
 from app.schemas import TokenRead, UserCreate, UserCredentials, UserRead, UserUpdate
 from app.security import create_access_token, hash_password, verify_password
 
@@ -87,6 +87,9 @@ async def delete_me(
         await db.execute(delete(Issue).where(Issue.report_id.in_(report_ids)))
         await db.execute(delete(Report).where(Report.id.in_(report_ids)))
         await db.execute(delete(Rule).where(Rule.owner_id == user.id))
+        await db.execute(delete(RuleDraft).where(RuleDraft.owner_id == user.id))
+        await db.execute(delete(Folder).where(Folder.owner_id == user.id))
+        await db.execute(delete(MCPToken).where(MCPToken.owner_id == user.id))
         await db.execute(delete(User).where(User.id == user.id))
         await db.commit()
     except IntegrityError:

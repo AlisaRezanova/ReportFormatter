@@ -8,7 +8,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.text.paragraph import Paragraph
 
-from .word_structure import heading_name, style_chain
+from .word_structure import heading_name, iter_document_blocks, style_chain
 
 
 COVER_MARKERS = re.compile(
@@ -59,7 +59,7 @@ def find_cover(document, override=None):
     if override is False:
         return None
 
-    elements = list(document.iter_inner_content())
+    elements = list(iter_document_blocks(document))
     markers = set()
     title_style = False
     city_end = None
@@ -109,7 +109,7 @@ def find_cover(document, override=None):
 def split_cover(document, cover):
     if cover is None or cover.section_break:
         return
-    elements = list(document.iter_inner_content())
+    elements = list(iter_document_blocks(document))
     if cover.first_body_block == len(elements) + 1 and cover.page_break is not None:
         elements.append(document.add_paragraph())
     if cover.first_body_block > len(elements):

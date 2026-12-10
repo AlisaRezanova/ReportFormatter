@@ -24,3 +24,16 @@ async def get_current_user(
     if user is None:
         raise HTTPException(status_code=401, detail='User not found')
     return user
+
+
+async def require_admin(user: User = Depends(get_current_user)) -> User:
+    if user.role != 'admin':
+        raise HTTPException(403, 'Доступно только администратору')
+    return user
+
+
+async def get_download_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db: AsyncSession = Depends(get_db)) -> User:
+    if credentials is not None and credentials.credentials.startswith('rf_mcp_'):
+        from app.domains.mcp_tokens.router import token_owner
+        return await token_owner(db, credentials.credentials)
+    return await get_current_user(credentials, db)

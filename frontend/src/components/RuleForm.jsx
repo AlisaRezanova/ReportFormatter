@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import LinkCheckOptions from './LinkCheckOptions.jsx'
 
 const DEFAULTS = {
   name: '',
@@ -31,6 +32,7 @@ export default function RuleForm({ rule, onSubmit, onCancel }) {
     : DEFAULTS)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [checks, setChecks] = useState(rule?.checks ?? null)
 
   function change(key, value) {
     setValues((prev) => ({ ...prev, [key]: value }))
@@ -63,7 +65,7 @@ export default function RuleForm({ rule, onSubmit, onCancel }) {
     setError('')
     setSaving(true)
     try {
-      const data = { ...values, name: values.name.trim() }
+      const data = { ...values, name: values.name.trim(), checks }
       for (const field of NUMBER_FIELDS) data[field.key] = Number(values[field.key])
       await onSubmit(data)
     } catch (err) {
@@ -118,6 +120,7 @@ export default function RuleForm({ rule, onSubmit, onCancel }) {
         </label>
       ))}
 
+      <div className="rule-form-wide"><LinkCheckOptions value={checks} onChange={setChecks} legacy /></div>
       {error && (
         <p className="status-error rule-form-wide" role="alert">
           {error}
