@@ -49,10 +49,14 @@ export default function ProfilePage({ user, onUpdate, onDelete }) {
   }
 
   return (
-    <main className="auth-page">
+    <main className="auth-page account-page">
       <form className="auth-card" onSubmit={save}>
         <h1>Профиль</h1>
-        <p className="hint">Роль: {user.role === 'admin' ? 'Администратор' : 'Пользователь'}</p>
+        <div className="account-role">
+          <span className="badge">{user.role === 'admin' ? 'Главный администратор' :
+            user.organization_admin ? 'Администратор организации' : 'Пользователь'}</span>
+          {user.organization && <span>{user.organization.name}</span>}
+        </div>
         <label className="field">
           <span>Почта</span>
           <input type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />

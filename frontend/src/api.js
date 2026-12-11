@@ -348,3 +348,12 @@ export const deleteIssue = (reportId, id) => reportsList.mutate(
 export const getReportBlocks = (id) => request(`/reports/${id}/blocks`)
 export const getFormattedPdf = (id) => request(`/reports/${id}/formatted?pdf=true`, { blob: true })
 export const compareReport = (id) => request(`/reports/${id}/comparison`)
+
+export const createOrganization = (name) => request('/admin/organizations', { method: 'POST', data: { name } })
+export const getOrganization = (id) => request(`/admin/organizations/${id}`)
+export const assignMember = (id, email, admin) => request(`/admin/organizations/${id}/members`, {
+  method: 'PUT', data: { email, organization_admin: admin },
+})
+export const removeMember = (id, member) => request(`/admin/organizations/${id}/members/${member}`, { method: 'DELETE' })
+export const publishRule = (id, source) => request(`/admin/organizations/${id}/rules/${source}`, { method: 'POST' })
+export const withdrawRule = (id, rule) => request(`/admin/organizations/${id}/rules/${rule}`, { method: 'DELETE' })

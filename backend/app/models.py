@@ -1,7 +1,7 @@
 import enum
 from datetime import datetime
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, func
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base
@@ -14,12 +14,23 @@ class ReportStatus(str, enum.Enum):
     FAILED = "failed"
 
 
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(unique=True)
+
+
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),)
+    __table_args__ = (CheckConstraint("role IN ('user', 'admin')", name="ck_users_role"),
+                      CheckConstraint("NOT organization_admin OR organization_id IS NOT NULL", name="ck_membership"))
 
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True, index=True)
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), index=True)
+    organization_admin: Mapped[bool] = mapped_column(server_default="false")
+    organization: Mapped[Organization | None] = relationship(lazy="selectin")
     password_hash: Mapped[str]
     role: Mapped[str] = mapped_column(default="user", server_default="user")
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -51,6 +62,12 @@ class MCPToken(Base):
 
 class Rule(Base):
     __tablename__ = "rules"
+    __table_args__ = (Index("uq_publication", "organization_id", "source_rule_id",
+                            unique=True, postgresql_where=text("NOT archived")),)
+
+    organization_id: Mapped[int | None] = mapped_column(ForeignKey("organizations.id"), index=True)
+    source_rule_id: Mapped[int | None] = mapped_column(ForeignKey("rules.id", ondelete="SET NULL"))
+    archived: Mapped[bool] = mapped_column(server_default="false")
 
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
@@ -112,6 +129,10 @@ class Report(Base):
     issues: Mapped[list["Issue"]] = relationship(
         back_populates="report", cascade="all, delete-orphan", lazy="selectin"
     )
+
+    @property
+    def rule_name(self):
+        return self.rule.name
 
     @property
     def formatted_available(self):

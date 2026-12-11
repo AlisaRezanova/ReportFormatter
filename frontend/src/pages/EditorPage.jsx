@@ -226,6 +226,7 @@ export default function EditorPage({ file: localFile }) {
       <aside className="editor-panel">
         <fieldset className="rule-list" disabled={busy !== null || Boolean(report)}>
           <legend>{report ? 'Правило оформления' : 'Выберите ГОСТ'}</legend>
+          {report && !appliedRule && <span>{report.rule_name}</span>}
           {rules.filter((rule) => !report || rule.id === selectedRule).map((rule) => (
             <label
               key={rule.id}
@@ -237,7 +238,7 @@ export default function EditorPage({ file: localFile }) {
                 checked={rule.id === selectedRule}
                 onChange={() => setRuleId(rule.id)}
               />
-              <span>{rule.name}</span>
+              <span>{rule.name}{rule.organization_id && " · Организация"}</span>
             </label>
           ))}
           {!report && (

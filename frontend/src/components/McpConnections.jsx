@@ -7,7 +7,7 @@ export default function McpConnections() {
   const [created, setCreated] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [message, setMessage] = useState('')
+  const [copied, setCopied] = useState(null)
   useEffect(() => {
     let active = true
     getMcpTokens().then((data) => { if (active) setTokens(data) }).catch((err) => { if (active) setError(err.message) })
@@ -21,11 +21,22 @@ export default function McpConnections() {
     } } },
   }, null, 2)
 
+  async function copy(value, kind) {
+    setError('')
+    setCopied(null)
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopied(kind)
+    } catch {
+      setError('Не удалось скопировать. Выделите текст и скопируйте вручную.')
+    }
+  }
+
   return <section className="auth-card mcp-connections">
     <h2>Подключения к ИИ</h2>
     <p>Подключите OpenCode к своим отчетам и профилям через MCP. Токен позволяет читать их, запускать проверку и создавать исправленные копии.</p>
     <form onSubmit={async (event) => {
-      event.preventDefault(); setBusy(true); setError(''); setMessage(''); setCreated(null)
+      event.preventDefault(); setBusy(true); setError(''); setCopied(null); setCreated(null)
       try {
         const token = await createMcpToken(name.trim())
         setCreated(token)
@@ -38,12 +49,14 @@ export default function McpConnections() {
     {created && <div className="mcp-new-token">
       <p>Токен создан на 90 дней и показывается один раз. Сохраните его в переменной окружения <code>REPORTFORMATTER_MCP_TOKEN</code>.</p>
       <label className="field"><span>Новый MCP-токен</span><input type="password" readOnly value={created.token} autoComplete="off" /></label>
-      <div className="panel-actions"><button type="button" className="btn-secondary" onClick={async () => {
-        try { await navigator.clipboard.writeText(created.token); setMessage('Токен скопирован') } catch { setError('Не удалось скопировать. Выделите токен в поле и скопируйте вручную') }
-      }}>Скопировать токен</button><button type="button" className="btn-secondary" onClick={() => setCreated(null)}>Скрыть токен</button></div>
+      <div className="panel-actions">
+        <button type="button" className="btn-secondary" onClick={() => copy(created.token, 'token')}>Скопировать токен</button>
+        <button type="button" className="btn-secondary" onClick={() => { setCreated(null); setCopied(null) }}>Скрыть токен</button>
+      </div>
+      {copied === 'token' && <span role="status">Токен скопирован</span>}
     </div>}
     <ul className="mcp-token-list">{tokens.map((token) => <li key={token.id}>
-      <div><strong>{token.name}</strong><p className="hint">{token.prefix}… · До {new Date(token.expires_at + (token.expires_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString('ru-RU')}</p></div>
+      <div><strong>{token.name}</strong><p className="hint">{token.prefix}… <span>· До {new Date(token.expires_at + (token.expires_at.endsWith('Z') ? '' : 'Z')).toLocaleDateString('ru-RU')}</span></p></div>
       <button type="button" className="btn-secondary" disabled={busy} onClick={async () => {
         if (!window.confirm(`Отозвать подключение «${token.name}»?`)) return
         setBusy(true); setError('')
@@ -53,10 +66,11 @@ export default function McpConnections() {
     </li>)}</ul>
     <details><summary>Настройка OpenCode</summary>
       <p>Добавьте сервер в <code>opencode.jsonc</code>. Значение токена храните в окружении, а не в файле проекта.</p>
+      <button className="btn-secondary" type="button" onClick={() => copy(config, 'config')}>Скопировать настройки</button>
+      {copied === 'config' && <span role="status"> Настройки скопированы</span>}
       <pre className="mcp-config"><code>{config}</code></pre>
       <p>Документы сначала загружаются на сайт. В OpenCode можно попросить найти отчет, проверить его и сформировать исправленный DOCX. Токен не дает доступа к админ-панели.</p>
     </details>
-    {message && <p className="status-ok" role="status">{message}</p>}
     {error && <p className="status-error" role="alert">{error}</p>}
   </section>
 }

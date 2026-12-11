@@ -143,9 +143,14 @@ async def update_profile(rule_id: int, data: ProfileReview, db: AsyncSession = D
     return rule
 
 
+def visible_rules(user):
+    shared = Rule.owner_id.is_(None) & or_(Rule.organization_id.is_(None), Rule.organization_id == user.organization_id)
+    return select(Rule).where(~Rule.archived, or_(Rule.owner_id == user.id, shared))
+
+
 async def get_visible_rule(db: AsyncSession, rule_id: int, user: User) -> Rule:
-    rule = await db.get(Rule, rule_id)
-    if rule is None or rule.owner_id not in (None, user.id):
+    rule = await db.scalar(visible_rules(user).where(Rule.id == rule_id))
+    if rule is None:
         raise HTTPException(status_code=404, detail='Rule not found')
     return rule
 
@@ -159,7 +164,7 @@ async def get_owned_rule(db: AsyncSession, rule_id: int, user: User) -> Rule:
 
 @router.get('', response_model=list[RuleRead])
 async def list_rules(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    query = select(Rule).where(or_(Rule.owner_id == user.id, Rule.owner_id.is_(None)))
+    query = visible_rules(user)
     return (await db.scalars(query.order_by(Rule.id))).all()
 
 

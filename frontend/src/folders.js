@@ -14,7 +14,7 @@ export function folderOptions(folders, excludedId = null) {
   const visit = (parent, depth, seen) => {
     for (const folder of folders.filter((item) => item.parent_id === parent).sort((a, b) => a.name.localeCompare(b.name, 'ru'))) {
       if (folder.id === excludedId || seen.has(folder.id)) continue
-      result.push({ ...folder, label: `${'　'.repeat(depth)}${folder.name}` })
+      result.push({ ...folder, depth, label: `${'　'.repeat(depth)}${folder.name}` })
       visit(folder.id, depth + 1, new Set([...seen, folder.id]))
     }
   }

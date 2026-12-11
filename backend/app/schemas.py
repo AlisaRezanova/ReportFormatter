@@ -36,7 +36,14 @@ class UserUpdate(BaseModel):
     current_password: SecretStr
 
 
+class OrganizationRead(ORMModel):
+    id: int
+    name: str
+
+
 class UserRead(ORMModel):
+    organization: OrganizationRead | None
+    organization_admin: bool
     id: int
     email: str
     role: str
@@ -72,6 +79,7 @@ class RuleCreate(RuleBase):
 
 
 class RuleRead(RuleBase, ORMModel):
+    organization_id: int | None
     id: int
     owner_id: int | None
     requirements: list[Requirement] | None = None
@@ -174,6 +182,7 @@ class IssueRead(ORMModel):
 
 
 class ReportRead(ORMModel):
+    rule_name: str
     id: int
     filename: str
     has_title_page: bool | None

@@ -85,9 +85,9 @@ async def create_report(
 
     await lock_folder_tree(db, user)
     await owned_folder(db, folder_id, user)
-    await get_visible_rule(db, rule_id, user)
+    rule = await get_visible_rule(db, rule_id, user)
     report = Report(
-        owner_id=user.id, rule_id=rule_id, filename=filename, has_title_page=has_title_page, folder_id=folder_id, issues=[],
+        owner_id=user.id, rule=rule, filename=filename, has_title_page=has_title_page, folder_id=folder_id, issues=[],
     )
     db.add(report)
     try:

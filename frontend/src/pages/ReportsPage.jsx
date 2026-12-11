@@ -84,6 +84,7 @@ export default function ReportsPage() {
   const reports = useSyncExternalStore(reportsList.subscribe, reportsList.getSnapshot)
   const folders = useSyncExternalStore(foldersList.subscribe, foldersList.getSnapshot) ?? []
   const visibleReports = reports?.filter((report) => (report.folder_id ?? null) === folderId)
+  const [moveStatus, setMoveStatus] = useState(null)
   const [loadError, setLoadError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [detailsId, setDetailsId] = useState(null)
@@ -98,6 +99,18 @@ export default function ReportsPage() {
     getFolders().catch((err) => { if (active) setLoadError(err.message) })
     return () => { active = false }
   }, [attempt])
+
+  async function dropReport(id, target) {
+    const report = visibleReports?.find((item) => item.id === id)
+    if (!report || report.folder_id === target) return
+    const name = folders.find((item) => item.id === target)?.name ?? 'Без папки'
+    try {
+      await updateReport(id, { folder_id: target })
+      setMoveStatus({ text: `«${report.filename}» перемещен в «${name}»` })
+    } catch (err) {
+      setMoveStatus({ error: true, text: err.message })
+    }
+  }
 
   function retry() {
     setLoadError('')
@@ -122,67 +135,77 @@ export default function ReportsPage() {
   }
 
   return (
-    <main className="rules-page" aria-label="Мои отчеты">
-      <FolderBrowser folders={folders} selected={folderId} onSelect={(id) => setParams(id === null ? {} : { folder: id })} />
-      <div className="rules-head">
-        <Link to="/" className="btn-primary report-link">Загрузить отчет</Link>
+    <main className="rules-page library-page" aria-label="Мои отчеты">
+      <FolderBrowser onDropReport={dropReport} folders={folders} selected={folderId} onSelect={(id) => {
+        setMoveStatus(null)
+        setParams(id === null ? {} : { folder: id })
+      }} />
+      <div className="library-content">
+        <div className="rules-head">
+          <Link to="/" className="btn-primary report-link">Загрузить отчет</Link>
+        </div>
+
+        {moveStatus && <p role="status" className={moveStatus.error ? 'status-error' : 'hint'}>{moveStatus.text}</p>}
+        {loadError && (
+          <div className="rule-card report-state">
+            <p className="status-error" role="alert">Не удалось загрузить отчеты. {loadError}</p>
+            <button type="button" className="btn-secondary" onClick={retry}>Повторить</button>
+          </div>
+        )}
+        {!reports && !loadError && <p className="rule-card hint" role="status">Загружаем отчеты…</p>}
+        {visibleReports?.length === 0 && (
+          <div className="rule-card">
+            <div className="rule-card-head"><h2>В этой папке пока нет отчетов</h2></div>
+            <p>Загрузите документ .docx, чтобы начать работу.</p>
+          </div>
+        )}
+
+        {visibleReports?.length > 0 && (
+          <ul className="rule-cards">
+            {visibleReports.map((report) => (
+              <li key={report.id} className="rule-card report-card" draggable={folders.length > 0}
+                onDragStart={(event) => {
+                  event.dataTransfer.effectAllowed = 'move'
+                  event.dataTransfer.setData('application/x-report-id', String(report.id))
+                }}>
+                <div className="rule-card-head">
+                  <h2>{report.filename}</h2>
+                  <ReportStatus value={report.status} />
+                </div>
+                <p>Загружен <ReportDate value={report.created_at} /></p>
+                {(report.status === 'checked' || (report.status === 'fixed' && report.issues.length > 0)) && (
+                  <p>Замечаний: {report.issues.filter((issue) => issue.kind !== 'limitation').length}
+                    {report.issues.some((issue) => issue.kind === 'limitation') && ` · Ограничений проверки: ${report.issues.filter((issue) => issue.kind === 'limitation').length}`}</p>
+                )}
+                <div className="report-actions">
+                  <MoveToFolder folders={folders} folderId={report.folder_id} name={report.filename} onMove={(id) => updateReport(report.id, { folder_id: id })} />
+                  {report.formatted_available && <button type="button" className="btn-secondary" onClick={async () => {
+                    try {
+                      const blob = await getFormattedReport(report.id)
+                      const url = URL.createObjectURL(blob), link = document.createElement('a')
+                      link.href = url; link.download = `formatted_${report.filename}`; link.click()
+                      setTimeout(() => URL.revokeObjectURL(url), 1000)
+                    } catch (err) { setDeleteError({ id: report.id, message: err.message }) }
+                  }}>Скачать исправленный DOCX</button>}
+                  <button type="button" className="btn-secondary" disabled={deleting === report.id} onClick={() => setDetailsId(report.id)}>
+                    Подробнее
+                  </button>
+                  <button type="button" className="btn-secondary" disabled={deleting !== null} onClick={() => remove(report)}>
+                    {deleting === report.id ? 'Удаляем…' : 'Удалить'}
+                  </button>
+                </div>
+                {deleteError?.id === report.id && (
+                  <p className="status-error" role="alert">{deleteError.message}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <Modal open={Boolean(details)} onClose={closeDetails} labelledBy="report-details-title">
+          {details && <ReportDetails report={details} onClose={closeDetails} />}
+        </Modal>
       </div>
-
-      {loadError && (
-        <div className="rule-card report-state">
-          <p className="status-error" role="alert">Не удалось загрузить отчеты. {loadError}</p>
-          <button type="button" className="btn-secondary" onClick={retry}>Повторить</button>
-        </div>
-      )}
-      {!reports && !loadError && <p className="rule-card hint" role="status">Загружаем отчеты…</p>}
-      {visibleReports?.length === 0 && (
-        <div className="rule-card">
-          <div className="rule-card-head"><h2>В этой папке пока нет отчетов</h2></div>
-          <p>Загрузите документ .docx, чтобы начать работу.</p>
-        </div>
-      )}
-
-      {visibleReports?.length > 0 && (
-        <ul className="rule-cards">
-          {visibleReports.map((report) => (
-            <li key={report.id} className="rule-card report-card">
-              <div className="rule-card-head">
-                <h2>{report.filename}</h2>
-                <ReportStatus value={report.status} />
-              </div>
-              <p>Загружен <ReportDate value={report.created_at} /></p>
-              {(report.status === 'checked' || (report.status === 'fixed' && report.issues.length > 0)) && (
-                <p>Замечаний: {report.issues.filter((issue) => issue.kind !== 'limitation').length}
-                  {report.issues.some((issue) => issue.kind === 'limitation') && ` · Ограничений проверки: ${report.issues.filter((issue) => issue.kind === 'limitation').length}`}</p>
-              )}
-              <div className="report-actions">
-                <MoveToFolder folders={folders} folderId={report.folder_id} name={report.filename} onMove={(id) => updateReport(report.id, { folder_id: id })} />
-                {report.formatted_available && <button type="button" className="btn-secondary" onClick={async () => {
-                  try {
-                    const blob = await getFormattedReport(report.id)
-                    const url = URL.createObjectURL(blob), link = document.createElement('a')
-                    link.href = url; link.download = `formatted_${report.filename}`; link.click()
-                    setTimeout(() => URL.revokeObjectURL(url), 1000)
-                  } catch (err) { setDeleteError({ id: report.id, message: err.message }) }
-                }}>Скачать исправленный DOCX</button>}
-                <button type="button" className="btn-secondary" disabled={deleting === report.id} onClick={() => setDetailsId(report.id)}>
-                  Подробнее
-                </button>
-                <button type="button" className="btn-secondary" disabled={deleting !== null} onClick={() => remove(report)}>
-                  {deleting === report.id ? 'Удаляем…' : 'Удалить'}
-                </button>
-              </div>
-              {deleteError?.id === report.id && (
-                <p className="status-error" role="alert">Не удалось удалить отчет. {deleteError.message}</p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <Modal open={Boolean(details)} onClose={closeDetails} labelledBy="report-details-title">
-        {details && <ReportDetails report={details} onClose={closeDetails} />}
-      </Modal>
     </main>
   )
 }

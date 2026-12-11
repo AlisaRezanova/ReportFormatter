@@ -18,9 +18,8 @@ def test_roles_are_server_controlled_and_checked_on_every_request(api, auth):
     assert api.patch('/api/auth/me', headers=auth, json={'current_password': 'ProfileTest123', 'role': 'admin'}).status_code == 422
     subprocess.run([sys.executable, '-m', 'app.admin', me['email']], check=True, capture_output=True)
     assert api.get('/api/auth/me', headers=auth).json()['role'] == 'admin'
-    sections = api.get('/api/admin', headers=auth)
-    assert sections.status_code == 200 and len(sections.json()['sections']) == 4
-    assert all(item['status'] == 'planned' for item in sections.json()['sections'])
+    overview = api.get('/api/admin', headers=auth)
+    assert overview.status_code == 200 and overview.json()['global_admin']
     subprocess.run([sys.executable, '-m', 'app.admin', me['email'], '--role', 'user'], check=True, capture_output=True)
     assert api.get('/api/admin', headers=auth).status_code == 403
 

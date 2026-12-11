@@ -78,7 +78,7 @@ export default function App() {
         <Route path="/rules/:profileId/review" element={protect(<RuleReviewPage />)} />
         <Route path="/reports" element={protect(<ReportsPage />)} />
         <Route path="/profile" element={protect(<ProfilePage user={user} onUpdate={setUser} onDelete={signOut} />)} />
-        <Route path="/admin" element={protect(user?.role === 'admin' ? <AdminPage /> : <main className="rules-page"><h1>Доступ ограничен</h1><p>Этот раздел доступен администратору.</p></main>)} />
+        <Route path="/admin" element={protect((user?.role === 'admin' || user?.organization_admin) ? <AdminPage /> : <main className="rules-page"><h1>Доступ ограничен</h1><p>Этот раздел доступен администратору.</p></main>)} />
         <Route
           path="/login"
           element={user

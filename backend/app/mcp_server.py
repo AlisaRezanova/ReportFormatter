@@ -9,7 +9,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -19,7 +19,7 @@ from app.domains.mcp_tokens.router import token_owner
 from app.domains.reports.operations import check_contents, format_contents
 from app.domains.reports.router import DOCX_TYPE, get_owned_report
 from app.domains.reports import service
-from app.domains.rules.router import get_visible_rule
+from app.domains.rules.router import get_visible_rule, visible_rules
 from app.domains.folders.router import owned_folder
 from app.models import Folder, Report, Rule
 from app.schemas import FolderRead, IssueRead, RuleRead
@@ -85,7 +85,7 @@ async def list_profiles(ctx: Context, folder_id: int | None = None, offset: int 
     offset, limit = max(0, offset), max(1, min(100, limit))
     async with authorized(ctx) as (db, user):
         await owned_folder(db, folder_id, user)
-        query = select(Rule).where(or_(Rule.owner_id == user.id, Rule.owner_id.is_(None)))
+        query = visible_rules(user)
         if folder_id is not None:
             query = query.where(Rule.folder_id == folder_id)
         rules = (await db.scalars(query.order_by(Rule.id).offset(offset).limit(limit + 1))).all()
