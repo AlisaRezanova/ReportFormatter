@@ -347,3 +347,19 @@ async def delete_issue(
     change_fixes(report, issue)
     await db.delete(issue)
     await db.commit()
+
+
+@router.get('/{report_id}/comparison')
+async def compare_versions(report_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    """Read both artifacts without replacing the user's reviewed issue list."""
+    report = await get_owned_report(db, report_id, user, lock=True)
+    if not report.formatted_version:
+        raise HTTPException(404, 'Сначала сформируйте исправленную копию')
+    result = service.formatted_path(report.id, report.formatted_version)
+    if not result.is_file():
+        raise HTTPException(404, 'Исправленная копия не найдена')
+    try:
+        return await asyncio.to_thread(service.compare_documents, get_source(report), result,
+                                       report.rule, report.has_title_page)
+    except (service.InvalidDocument, service.CoverBoundaryNotFound) as exc:
+        raise HTTPException(422, str(exc)) from exc

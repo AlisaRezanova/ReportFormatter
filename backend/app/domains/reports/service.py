@@ -169,3 +169,24 @@ async def preview_upload(file: UploadFile, owner_id: int) -> bytes:
                 if len(upload_previews) > UPLOAD_PREVIEW_LIMIT:
                     upload_previews.popitem(last=False)
         return data
+
+
+def compare_documents(source, result, rule, has_title_page):
+    from collections import Counter
+
+    def inspect(path):
+        issues = check_document(path, rule, has_title_page, use_llm=False)
+        return [item for item in issues if item.get('kind') != 'limitation']
+
+    original = inspect(source)
+    corrected = inspect(result)
+    before = Counter(item['parameter'] for item in original)
+    after = Counter(item['parameter'] for item in corrected)
+    return {
+        'before': len(original), 'after': len(corrected),
+        'groups': [
+            {'parameter': key, 'before': before[key], 'after': after[key],
+             'examples': [item for item in corrected if item['parameter'] == key][:5]}
+            for key in sorted(before.keys() | after.keys(), key=lambda key: (after[key] <= before[key], -after[key], key))
+        ],
+    }

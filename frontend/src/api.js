@@ -352,3 +352,4 @@ export const deleteIssue = (reportId, id) => reportsList.mutate(
 
 export const getReportBlocks = (id) => request(`/reports/${id}/blocks`)
 export const getFormattedPdf = (id) => request(`/reports/${id}/formatted?pdf=true`, { blob: true })
+export const compareReport = (id) => request(`/reports/${id}/comparison`)

@@ -1045,3 +1045,11 @@
   cursor: pointer;
 }
 .issue-jump:hover { text-decoration: underline; }
+
+.comparison-row {
+  border-top: var(--border-w) solid var(--color-border);
+  padding-top: 10px;
+}
+.comparison-row summary { cursor: pointer; }
+.comparison-row summary span { float: right; font-variant-numeric: tabular-nums; }
+.comparison-row p { margin: 8px 0 0; font-size: 14px; }

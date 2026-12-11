@@ -67,10 +67,16 @@ def test_draft_review_authorization_and_reuse(api, auth):
     assert Document(BytesIO(formatted.content)).paragraphs[0].runs[0].font.size.pt == 12
 
     path = f'/api/reports/{report_ids[0]}'
-    issue = next(row for row in api.get(path, headers=auth).json()['issues'] if row['parameter'] == 'font_size')
+    saved = api.get(path, headers=auth).json()
+    comparison = api.get(path + '/comparison', headers=auth).json()
+    size = next(group for group in comparison['groups'] if group['parameter'] == 'font_size')
+    assert size['before'] == 1 and size['after'] == 0
+    assert api.get(path, headers=auth).json() == saved
+    issue = next(row for row in saved['issues'] if row['parameter'] == 'font_size')
     assert api.get(path + '/blocks', headers=auth).json()[issue['location']] == 'Основной текст отчета.'
     assert api.delete(f"{path}/issues/{issue['id']}", headers=auth).status_code == 204
     assert api.get(path + '/formatted', headers=auth).status_code == 404
+    assert api.get(path + '/comparison', headers=auth).status_code == 404
     unchanged = Document(BytesIO(api.post(path + '/format', headers=auth).content))
     assert unchanged.paragraphs[0].runs[0].font.size is None
     data = dict(parameter='font_size', expected='16 пт', actual='14')

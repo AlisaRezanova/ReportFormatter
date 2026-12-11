@@ -1,10 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import Modal from '../components/Modal.jsx'
+import ReportComparison from '../components/ReportComparison.jsx'
 import PdfPreview from '../components/PdfPreview.jsx'
 import RuleForm from '../components/RuleForm.jsx'
 import {
-  checkReport, createIssue, createReport, createRule, deleteIssue, deleteReport,
+  checkReport, compareReport, createIssue, createReport, createRule, deleteIssue, deleteReport,
   foldersList, formatReport, getFormattedPdf, getReportBlocks, getFolders, getFormattedReport, getReport, getRules, rulesList, updateIssue, updateReport,
 } from '../api.js'
 import { getIssueParameterLabel, REQUIRED_SECTION_LABELS } from '../reportIssues.js'
@@ -56,6 +57,7 @@ export default function EditorPage({ file: localFile }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
+  const [comparison, setComparison] = useState(null)
   const [focus, setFocus] = useState(null)
   const [anchors, setAnchors] = useState(null)
   const [issueDraft, setIssueDraft] = useState(null)
@@ -354,6 +356,13 @@ export default function EditorPage({ file: localFile }) {
               {report.formatted_available && <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run('pdf', async () => {
                 download(await getFormattedPdf(report.id), 'formatted_' + report.filename.replace(/\.docx$/i, '.pdf'))
               })}>Скачать PDF</button>}
+              {report.formatted_available && <button type="button" className="btn-secondary rule-form-wide"
+                disabled={busy !== null} onClick={() => run('compare', async () => {
+                  setComparison(await compareReport(report.id))
+                })}>
+                {busy === 'compare' ? 'Проверяем обе версии…' : 'Сравнить до и после · Бета'}
+              </button>}
+              <ReportComparison result={comparison} onClose={() => setComparison(null)} />
             </div>
           </>
         ) : (

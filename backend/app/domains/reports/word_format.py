@@ -606,11 +606,11 @@ def check_findings(document, blocks, rule, cover):
     return findings + check_document_links(document, blocks, rule)
 
 
-def check_document(path: Path, rule: Rule, has_title_page: bool | None = None) -> list[dict]:
+def check_document(path: Path, rule: Rule, has_title_page: bool | None = None, *, use_llm=True) -> list[dict]:
     document = open_document(path)
     cover = find_cover(document, has_title_page)
     blocks = read_blocks(document, cover.first_body_block if cover else 1)
-    resolved = resolve_uncertain(blocks)
+    resolved = resolve_uncertain(blocks) if use_llm else blocks
     findings = check_findings(document, resolved, rule, cover)
     if resolved is blocks:
         baseline = findings
