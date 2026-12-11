@@ -26,3 +26,16 @@ export function folderFromParams(params) {
   const raw = params.get('folder')
   return raw && /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null
 }
+
+export const folderDragType = 'application/x-reportformatter-item'
+
+export function draggableItem(kind, id, enabled) {
+  if (!enabled) return {}
+  return {
+    draggable: true,
+    onDragStart(event) {
+      event.dataTransfer.effectAllowed = 'move'
+      event.dataTransfer.setData(folderDragType, `${kind}:${id}`)
+    },
+  }
+}

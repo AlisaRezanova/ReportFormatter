@@ -429,7 +429,7 @@ export default function EditorPage({ file: localFile }) {
         )}
       </Modal>
 
-      <Modal open={creating} onClose={() => setCreating(false)}>
+      <Modal className="rule-settings-dialog" open={creating} onClose={() => setCreating(false)}>
         <RuleForm onSubmit={handleCreateRule} onCancel={() => setCreating(false)} />
       </Modal>
     </main>

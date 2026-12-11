@@ -3,7 +3,7 @@ import { createFolder, deleteFolder, updateFolder } from '../api.js'
 import FolderList from './FolderList.jsx'
 import Modal from './Modal.jsx'
 
-export default function FolderBrowser({ folders, selected, onSelect, onChange, onDropReport }) {
+export default function FolderBrowser({ folders, selected, onSelect, onChange, onDropItem }) {
   const [expanded, setExpanded] = useState(false)
   const [actions, setActions] = useState(false)
   const [dialog, setDialog] = useState(null)
@@ -61,7 +61,7 @@ export default function FolderBrowser({ folders, selected, onSelect, onChange, o
       <button disabled={busy} onClick={() => { setActions(false); remove() }}>Удалить папку</button>
     </div>}
     <div className={expanded ? 'folder-tree expanded' : 'folder-tree'}>
-      <FolderList folders={folders} value={selected} onDropReport={onDropReport} onChange={(id) => {
+      <FolderList folders={folders} value={selected} onDropItem={onDropItem} onChange={(id) => {
         setExpanded(false)
         setActions(false)
         onSelect(id)

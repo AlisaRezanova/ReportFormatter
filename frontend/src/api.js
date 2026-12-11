@@ -75,12 +75,11 @@ export const register = (data) => request('/auth/register', { method: 'POST', da
 export const getProfile = () => request('/auth/me')
 export const updateProfile = (data) => request('/auth/me', { method: 'PATCH', data })
 export const deleteProfile = () => request('/auth/me', { method: 'DELETE' })
-export const getAdminOverview = () => request('/admin')
 export const getMcpTokens = () => request('/mcp-tokens')
 export const createMcpToken = (name) => request('/mcp-tokens', { method: 'POST', data: { name } })
 export const revokeMcpToken = (id) => request(`/mcp-tokens/${id}`, { method: 'DELETE' })
 
-function createListCache(path) {
+function createListCache(path, { clearOnError = false } = {}) {
   const listeners = new Set()
   let session
 
@@ -113,6 +112,13 @@ function createListCache(path) {
           return refresh()
         }
         return current.items
+      })
+      .catch((error) => {
+        if (clearOnError && current === currentSession() && revision === current.revision) {
+          current.items = null
+          notify()
+        }
+        throw error
       })
       .finally(() => {
         if (current.pending === pending) current.pending = null
@@ -164,11 +170,26 @@ function createListCache(path) {
   }
 }
 
+export const adminOverview = createListCache('/admin', { clearOnError: true })
+const organizationCaches = new Map()
+
+export function organizationCache(id, globalAdmin) {
+  // A global administrator receives the member list. Never reuse it for a local role.
+  const key = `${globalAdmin}:${id}`
+  if (!organizationCaches.has(key)) {
+    organizationCaches.set(key, createListCache(`/admin/organizations/${id}`, { clearOnError: true }))
+  }
+  return organizationCaches.get(key)
+}
+
 export const rulesList = createListCache('/rules')
 export const reportsList = createListCache('/reports')
 export const foldersList = createListCache('/folders')
 
 function clearLists() {
+  adminOverview.clear()
+  for (const cache of organizationCaches.values()) cache.clear()
+  organizationCaches.clear()
   rulesList.clear()
   reportsList.clear()
   foldersList.clear()
@@ -349,8 +370,10 @@ export const getReportBlocks = (id) => request(`/reports/${id}/blocks`)
 export const getFormattedPdf = (id) => request(`/reports/${id}/formatted?pdf=true`, { blob: true })
 export const compareReport = (id) => request(`/reports/${id}/comparison`)
 
-export const createOrganization = (name) => request('/admin/organizations', { method: 'POST', data: { name } })
-export const getOrganization = (id) => request(`/admin/organizations/${id}`)
+export const createOrganization = (name) => adminOverview.mutate(
+  () => request('/admin/organizations', { method: 'POST', data: { name } }),
+  (overview, item) => ({ ...overview, organizations: [...overview.organizations, item] }),
+)
 export const assignMember = (id, email, admin) => request(`/admin/organizations/${id}/members`, {
   method: 'PUT', data: { email, organization_admin: admin },
 })

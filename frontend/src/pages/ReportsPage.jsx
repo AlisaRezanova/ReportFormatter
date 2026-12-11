@@ -7,7 +7,7 @@ import IssueSource from '../components/IssueSource.jsx'
 import { getIssueParameterLabel } from '../reportIssues.js'
 import FolderBrowser from '../components/FolderBrowser.jsx'
 import MoveToFolder from '../components/MoveToFolder.jsx'
-import { folderFromParams } from '../folders.js'
+import { draggableItem, folderFromParams } from '../folders.js'
 
 const statuses = {
   uploaded: { label: 'Загружен', icon: '↑' },
@@ -102,7 +102,8 @@ export default function ReportsPage() {
     return () => { active = false }
   }, [attempt])
 
-  async function dropReport(id, target) {
+  async function dropReport(kind, id, target) {
+    if (kind !== 'report') return
     const report = visibleReports?.find((item) => item.id === id)
     if (!report || report.folder_id === target) return
     const name = folders.find((item) => item.id === target)?.name ?? 'Без папки'
@@ -137,7 +138,7 @@ export default function ReportsPage() {
 
   return (
     <main className="rules-page library-page" aria-label="Мои отчеты">
-      <FolderBrowser onDropReport={dropReport} folders={folders} selected={folderId} onSelect={(id) => {
+      <FolderBrowser onDropItem={dropReport} folders={folders} selected={folderId} onSelect={(id) => {
         setMoveStatus(null)
         setParams(id === null ? {} : { folder: id })
       }} />
@@ -164,11 +165,8 @@ export default function ReportsPage() {
         {visibleReports?.length > 0 && (
           <ul className="rule-cards">
             {visibleReports.map((report) => (
-              <li key={report.id} className="rule-card report-card" draggable={folders.length > 0}
-                onDragStart={(event) => {
-                  event.dataTransfer.effectAllowed = 'move'
-                  event.dataTransfer.setData('application/x-report-id', String(report.id))
-                }}>
+              <li key={report.id} className="rule-card report-card"
+                {...draggableItem('report', report.id, folders.length > 0)}>
                 <div className="rule-card-head">
                   <h2>{report.filename}</h2>
                   <ReportStatus value={report.status} />

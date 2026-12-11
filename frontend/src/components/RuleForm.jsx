@@ -89,7 +89,7 @@ export default function RuleForm({ rule, onSubmit, onCancel }) {
         />
       </label>
 
-      <label className="field">
+      <label className="field rule-font">
         <span>Шрифт текста</span>
         <input
           type="text"
@@ -98,7 +98,7 @@ export default function RuleForm({ rule, onSubmit, onCancel }) {
         />
       </label>
 
-      <label className="field">
+      <label className="field rule-font">
         <span>Шрифт заголовков</span>
         <input
           type="text"

@@ -6,7 +6,7 @@ import { createRule, deleteRule, deleteRuleDraft, foldersList, getFolders, getRu
 import { isSupported } from '../profileRequirements.js'
 import FolderBrowser from '../components/FolderBrowser.jsx'
 import MoveToFolder from '../components/MoveToFolder.jsx'
-import { folderFromParams } from '../folders.js'
+import { draggableItem, folderFromParams } from '../folders.js'
 
 const fmt = (n) => String(n).replace('.', ',')
 
@@ -17,6 +17,7 @@ export default function RulesPage() {
   const folders = useSyncExternalStore(foldersList.subscribe, foldersList.getSnapshot) ?? []
   const folderId = folderFromParams(params)
   const visibleRules = rules?.filter((item) => item.owner_id === null ? folderId === null : item.folder_id === folderId)
+  const [moveStatus, setMoveStatus] = useState('')
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(null)
   const [deleting, setDeleting] = useState(null)
@@ -32,6 +33,29 @@ export default function RulesPage() {
       .catch((err) => { if (active) setError(err.message) })
     return () => { active = false }
   }, [])
+
+  async function moveDraft(id, target) {
+    const updated = await moveRuleDraft(id, target)
+    setDrafts((current) => current.map((item) => item.id === id ? updated : item))
+  }
+
+  async function dropItem(kind, id, target) {
+    if (kind === 'report' || target === folderId) return
+    const item = kind === 'draft'
+      ? drafts.find((draft) => draft.id === id && draft.folder_id === folderId)
+      : visibleRules?.find((rule) => rule.id === id && rule.owner_id !== null)
+    if (!item) return
+    setError('')
+    setMoveStatus('')
+    try {
+      if (kind === 'draft') await moveDraft(id, target)
+      else await moveRule(id, target)
+      const name = folders.find((folder) => folder.id === target)?.name ?? 'Без папки'
+      setMoveStatus(`«${item.name}» теперь в «${name}»`)
+    } catch (err) {
+      setError(err.message)
+    }
+  }
 
   function closeForm() {
     if (creating) setParams((current) => { const next = new URLSearchParams(current); next.delete('new'); return next })
@@ -58,7 +82,10 @@ export default function RulesPage() {
 
   return (
     <main className="rules-page library-page">
-      <FolderBrowser folders={folders} selected={folderId} onSelect={(id) => setParams(id === null ? {} : { folder: id })}
+      <FolderBrowser folders={folders} selected={folderId} onDropItem={dropItem} onSelect={(id) => {
+        setMoveStatus('')
+        setParams(id === null ? {} : { folder: id })
+      }}
         onChange={async () => setDrafts(await getRuleDrafts())} />
       <div className="library-content">
         <div className="rules-head">
@@ -70,10 +97,11 @@ export default function RulesPage() {
           )}
         </div>
 
-        <Modal open={creating || editing !== null} onClose={closeForm}>
+        <Modal className="rule-settings-dialog" open={creating || editing !== null} onClose={closeForm}>
           <RuleForm key={editing?.id ?? 'new'} rule={editing} onSubmit={save} onCancel={closeForm} />
         </Modal>
 
+        {moveStatus && <p className="hint" role="status">{moveStatus}</p>}
         {error && (
           <p className="status-error" role="alert">
             {error}
@@ -82,12 +110,10 @@ export default function RulesPage() {
         {rules === null && !error && <p className="hint">Загружаем…</p>}
         {drafts.some((item) => item.folder_id === folderId) && <section className="rule-drafts">
           <h2>Черновики требуют проверки</h2>
-          <ul>{drafts.filter((item) => item.folder_id === folderId).map((draft) => <li key={draft.id}>
-            <div><Link to={`/rules/drafts/${draft.id}`}>{draft.name}</Link><p className="hint">{draft.source_name} · Предложений: {draft.requirements.length}</p></div>
-            <MoveToFolder folders={folders} folderId={draft.folder_id} name={draft.name} onMove={async (id) => {
-              const updated = await moveRuleDraft(draft.id, id)
-              setDrafts((current) => current.map((item) => item.id === draft.id ? updated : item))
-            }} />
+          <ul>{drafts.filter((item) => item.folder_id === folderId).map((draft) => <li key={draft.id}
+            {...draggableItem('draft', draft.id, folders.length > 0)}>
+            <div><Link draggable={false} to={`/rules/drafts/${draft.id}`}>{draft.name}</Link><p className="hint">{draft.source_name} · Предложений: {draft.requirements.length}</p></div>
+            <MoveToFolder folders={folders} folderId={draft.folder_id} name={draft.name} onMove={(id) => moveDraft(draft.id, id)} />
             <button type="button" className="btn-secondary" disabled={deleting !== null} onClick={async () => {
               if (!window.confirm(`Удалить черновик «${draft.name}»?`)) return
               setDeleting(`draft-${draft.id}`)
@@ -105,7 +131,8 @@ export default function RulesPage() {
 
         <ul className="rule-cards">
           {visibleRules?.map((rule) => (
-            <li key={rule.id} className="rule-card">
+            <li key={rule.id} className="rule-card"
+              {...draggableItem('rule', rule.id, rule.owner_id !== null && folders.length > 0)}>
               <div className="rule-card-head">
                 <h2>{rule.name}</h2>
                 <span className={`badge${rule.owner_id === null ? '' : ' is-own'}`}>

@@ -1,6 +1,6 @@
-import { folderOptions } from '../folders.js'
+import { folderDragType, folderOptions } from '../folders.js'
 
-export default function FolderList({ folders, value, onChange, excludedId = null, picker = false, onDropReport }) {
+export default function FolderList({ folders, value, onChange, excludedId = null, picker = false, onDropItem }) {
   const options = [{ id: null, label: 'Без папки', depth: 0 }, ...folderOptions(folders, excludedId)]
   return <div className="folder-list" role={picker ? 'group' : 'navigation'} aria-label="Папки">
     {options.map((folder) => {
@@ -19,7 +19,7 @@ export default function FolderList({ folders, value, onChange, excludedId = null
       return <button key={folder.id ?? 'root'} type="button" {...props}
         aria-current={active ? 'location' : undefined} onClick={() => onChange(folder.id)}
         onDragOver={(event) => {
-          if (!onDropReport || active || !event.dataTransfer.types.includes('application/x-report-id')) return
+          if (!onDropItem || active || !event.dataTransfer.types.includes(folderDragType)) return
           event.preventDefault()
           event.dataTransfer.dropEffect = 'move'
           event.currentTarget.classList.add('drop-target')
@@ -28,8 +28,8 @@ export default function FolderList({ folders, value, onChange, excludedId = null
         onDrop={(event) => {
           event.preventDefault()
           event.currentTarget.classList.remove('drop-target')
-          const id = Number(event.dataTransfer.getData('application/x-report-id'))
-          if (id && !active) onDropReport?.(id, folder.id)
+          const item = event.dataTransfer.getData(folderDragType).match(/^(report|rule|draft):(\d+)$/)
+          if (item && !active) onDropItem?.(item[1], Number(item[2]), folder.id)
         }}>{content}</button>
     })}
   </div>

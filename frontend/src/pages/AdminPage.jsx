@@ -1,10 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import Modal from '../components/Modal.jsx'
-import { assignMember, createOrganization, getAdminOverview, getOrganization, publishRule,
+import { assignMember, createOrganization, adminOverview, organizationCache, publishRule,
   removeMember, rulesList, withdrawRule } from '../api.js'
 
+function useAdminData(cache, setError) {
+  const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot)
+  useEffect(() => {
+    let active = true
+    cache.refresh().catch((err) => { if (active) setError(err.message) })
+    return () => { active = false }
+  }, [cache, setError])
+  return snapshot
+}
+
 function OrganizationPanel({ organization, globalAdmin }) {
-  const [data, setData] = useState(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -13,12 +22,8 @@ function OrganizationPanel({ organization, globalAdmin }) {
   const [source, setSource] = useState('')
   const { id } = organization
 
-  useEffect(() => {
-    let active = true
-    getOrganization(id).then((value) => { if (active) setData(value) })
-      .catch((err) => { if (active) setError(err.message) })
-    return () => { active = false }
-  }, [id])
+  const cache = organizationCache(id, globalAdmin)
+  const data = useAdminData(cache, setError)
 
   async function change(action, success) {
     setBusy(true)
@@ -27,7 +32,7 @@ function OrganizationPanel({ organization, globalAdmin }) {
     try {
       await action()
       rulesList.clear()
-      setData(await getOrganization(id))
+      await cache.invalidate()
       setMessage(success)
       return true
     } catch (err) {
@@ -138,17 +143,11 @@ function AdminOverview({ onOpen }) {
 
 export default function AdminPage() {
   const [open, setOpen] = useState(false)
-  const [overview, setOverview] = useState(null)
   const [selected, setSelected] = useState(null)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    let active = true
-    getAdminOverview().then((data) => { if (active) setOverview(data) })
-      .catch((err) => { if (active) setError(err.message) })
-    return () => { active = false }
-  }, [])
+  const overview = useAdminData(adminOverview, setError)
   const organization = overview?.organizations.find((item) => item.id === selected) ?? overview?.organizations[0]
   if (!overview?.global_admin) return <main className="admin-page">
     <h1>Администрирование</h1>
@@ -182,7 +181,6 @@ export default function AdminPage() {
             setError('')
             try {
               const item = await createOrganization(name.trim())
-              setOverview({ ...overview, organizations: [...overview.organizations, item] })
               setSelected(item.id)
               setName('')
             } catch (err) { setError(err.message) } finally { setBusy(false) }
