@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import Modal from '../components/Modal.jsx'
 import { assignMember, createOrganization, getAdminOverview, getOrganization, publishRule,
   removeMember, rulesList, withdrawRule } from '../api.js'
 
@@ -109,7 +110,34 @@ function OrganizationPanel({ organization, globalAdmin }) {
   </>
 }
 
+const plannedSections = [
+  ['Пользователи и роли', 'Здесь можно будет управлять пользователями и их доступом.'],
+  ['Общие профили', 'Здесь можно будет проверять и публиковать общие профили требований.'],
+  ['Состояние сервисов', 'Здесь можно будет видеть доступность обработки документов и модели.'],
+]
+
+function AdminOverview({ onOpen }) {
+  return <main className="admin-page">
+    <h1>Администрирование</h1>
+    <div className="admin-sections admin-overview">
+      {plannedSections.map(([title, description]) => <section key={title} className="admin-section">
+        <div className="rule-card-head"><h2>{title}</h2><span className="badge">В разработке</span></div>
+        <p>{description}</p>
+        <div className="admin-placeholder"><p>Пока здесь нет данных и действий</p></div>
+      </section>)}
+      <section className="admin-section">
+        <h2>Организации</h2>
+        <p>Создавайте организации, добавляйте участников, назначайте администраторов и публикуйте правила.</p>
+        <div className="admin-placeholder">
+          <button type="button" className="btn-primary" onClick={onOpen}>Управлять организациями</button>
+        </div>
+      </section>
+    </div>
+  </main>
+}
+
 export default function AdminPage() {
+  const [open, setOpen] = useState(false)
   const [overview, setOverview] = useState(null)
   const [selected, setSelected] = useState(null)
   const [name, setName] = useState('')
@@ -122,36 +150,49 @@ export default function AdminPage() {
     return () => { active = false }
   }, [])
   const organization = overview?.organizations.find((item) => item.id === selected) ?? overview?.organizations[0]
-  return <main className="admin-page">
+  if (!overview?.global_admin) return <main className="admin-page">
     <h1>Администрирование</h1>
     {error && <p className="status-error" role="alert">{error}</p>}
     {!overview && !error && <p role="status">Загружаем организации…</p>}
-    {overview?.global_admin && <section className="admin-section org-toolbar">
-      {organization && <label className="field">Текущая организация
-        <select value={organization.id} onChange={(event) => setSelected(Number(event.target.value))}>
-          {overview.organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      </label>}
-      <form onSubmit={async (event) => {
-        event.preventDefault()
-        setBusy(true)
-        setError('')
-        try {
-          const item = await createOrganization(name.trim())
-          setOverview({ ...overview, organizations: [...overview.organizations, item] })
-          setSelected(item.id)
-          setName('')
-        } catch (err) { setError(err.message) } finally { setBusy(false) }
-      }}>
-        <label className="field">Новая организация<input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label>
-        <button className="btn-secondary" disabled={busy || !name.trim()}>Создать</button>
-      </form>
-    </section>}
-    {!overview?.global_admin && organization && <h2>{organization.name}</h2>}
-    {organization && <OrganizationPanel key={organization.id} organization={organization} globalAdmin={overview.global_admin} />}
-    {overview?.global_admin && <details className="admin-section admin-services">
-      <summary>Состояние сервисов</summary>
-      <p>Проверка доступности обработки документов и модели в разработке.</p>
-    </details>}
+    {organization && <>
+      <h2>{organization.name}</h2>
+      <OrganizationPanel key={organization.id} organization={organization} globalAdmin={false} />
+    </>}
   </main>
+
+  return <>
+    <AdminOverview onOpen={() => { setError(''); setOpen(true) }} />
+    <Modal open={open} onClose={() => setOpen(false)} labelledBy="organizations-title"
+      className={organization ? 'organizations-dialog has-organization' : 'organizations-dialog'}>
+      <section className="organizations-body">
+        <header>
+          <h2 id="organizations-title">Организации</h2>
+          <button type="button" aria-label="Закрыть" onClick={() => setOpen(false)}>×</button>
+        </header>
+        {error && <p className="status-error" role="alert">{error}</p>}
+        <div className="admin-section org-toolbar">
+          {organization && <label className="field">Текущая организация
+            <select value={organization.id} onChange={(event) => setSelected(Number(event.target.value))}>
+              {overview.organizations.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </label>}
+          <form onSubmit={async (event) => {
+            event.preventDefault()
+            setBusy(true)
+            setError('')
+            try {
+              const item = await createOrganization(name.trim())
+              setOverview({ ...overview, organizations: [...overview.organizations, item] })
+              setSelected(item.id)
+              setName('')
+            } catch (err) { setError(err.message) } finally { setBusy(false) }
+          }}>
+            <label className="field">Новая организация<input required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} /></label>
+            <button className="btn-secondary" disabled={busy || !name.trim()}>Создать</button>
+          </form>
+        </div>
+        {organization && <OrganizationPanel key={organization.id} organization={organization} globalAdmin />}
+      </section>
+    </Modal>
+  </>
 }

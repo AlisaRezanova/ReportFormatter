@@ -1,3 +1,4 @@
+import DeleteReportDialog from '../components/DeleteReportDialog.jsx'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import Modal from '../components/Modal.jsx'
@@ -60,6 +61,7 @@ export default function EditorPage({ file: localFile }) {
   const [focus, setFocus] = useState(null)
   const [anchors, setAnchors] = useState(null)
   const [issueDraft, setIssueDraft] = useState(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [filename, setFilename] = useState(null)
   const [formError, setFormError] = useState('')
 
@@ -136,7 +138,6 @@ export default function EditorPage({ file: localFile }) {
   }
 
   function handleDeleteReport() {
-    if (!window.confirm('Удалить отчет вместе с замечаниями?')) return
     return run('delete', async () => {
       await deleteReport(report.id)
       navigate('/', { replace: true })
@@ -292,7 +293,7 @@ export default function EditorPage({ file: localFile }) {
                   setFormError('')
                   setFilename(report.filename)
                 }}>Переименовать отчет</button>
-                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={handleDeleteReport}>
+                <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => setConfirmDelete(true)}>
                   Удалить отчет
                 </button>
               </div>
@@ -390,6 +391,7 @@ export default function EditorPage({ file: localFile }) {
         {error && <p className="status-error" role="alert">{error}</p>}
       </aside>
 
+      <DeleteReportDialog report={confirmDelete ? report : null} onClose={() => setConfirmDelete(false)} onConfirm={handleDeleteReport} />
       <Modal open={filename !== null} onClose={() => setFilename(null)}>
         <form className="rule-form" onSubmit={saveFilename}>
           <h2 className="rule-form-wide">Переименовать отчет</h2>

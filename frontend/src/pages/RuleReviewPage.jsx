@@ -28,6 +28,21 @@ function Review({ draftId, profileId }) {
   const [filter, setFilter] = useState('all')
   const [dirty, setDirty] = useState(false)
   const inputRef = useRef(null)
+  const [dragging, setDragging] = useState(false)
+  const formats = sourceKind === 'method' ? 'DOCX или PDF' : 'DOCX'
+
+  function chooseFile(files) {
+    if (busy || !files.length) return
+    const candidate = files[0]
+    setFile(null)
+    if (files.length !== 1) return setError('Выберите один файл')
+    if (!/\.docx$/i.test(candidate.name) && !(sourceKind === 'method' && /\.pdf$/i.test(candidate.name))) {
+      return setError(`Выберите файл ${formats}`)
+    }
+    if (candidate.size > 32 * 1024 * 1024) return setError('Размер источника не должен превышать 32 МБ')
+    setError('')
+    setFile(candidate)
+  }
 
   useEffect(() => {
     if (!draftId && !profileId) return
@@ -66,7 +81,6 @@ function Review({ draftId, profileId }) {
   async function upload(event) {
     event.preventDefault()
     if (!file) { setError('Выберите файл'); return }
-    if (file.size > 32 * 1024 * 1024) { setError('Размер источника не должен превышать 32 МБ'); return }
     await run('extract', async () => {
       const data = await extractRule(file, sourceKind, folderId)
       navigate(`/rules/drafts/${data.id}`)
@@ -105,24 +119,44 @@ function Review({ draftId, profileId }) {
   }
 
   return (
-    <main className="profile-review">
-      <Link to={rulesUrl} onClick={(event) => {
+    <main className={draftId || profileId ? 'profile-review' : 'profile-review profile-import'}>
+      <Link className="rules-back" to={rulesUrl} onClick={(event) => {
         if (dirty && !window.confirm('Есть несохраненные изменения. Покинуть страницу?')) event.preventDefault()
       }}>Все правила</Link>
       <h1>{profileId ? 'Проверить и изменить профиль' : document ? 'Проверьте извлеченные требования' : 'Создать профиль из файла'}</h1>
       {!draftId && !profileId ? (
         <form className="profile-upload" onSubmit={upload}>
-          <p>Загрузите методичку или оформленный образец. Перед применением вы проверите и одобрите каждое требование.</p>
           <fieldset disabled={busy !== null}>
             <legend>Источник требований</legend>
-            <label><input type="radio" name="sourceKind" value="method" checked={sourceKind === 'method'} onChange={() => { setSourceKind('method'); setFile(null); inputRef.current.value = '' }} /> Методичка DOCX или PDF</label>
-            <label><input type="radio" name="sourceKind" value="sample" checked={sourceKind === 'sample'} onChange={() => { setSourceKind('sample'); setFile(null); inputRef.current.value = '' }} /> Образец DOCX</label>
+            {[['method', 'Методичка', 'DOCX или PDF'], ['sample', 'Оформленный образец', 'DOCX']].map(([kind, title, type]) => (
+              <label key={kind}>
+                <input type="radio" name="sourceKind" value={kind} checked={sourceKind === kind}
+                  onChange={() => { setSourceKind(kind); setFile(null); setError('') }} />
+                <span><strong>{title}</strong><span className="hint">{type}</span></span>
+              </label>
+            ))}
           </fieldset>
-          <label className="field"><span>Файл источника</span>
-            <input ref={inputRef} type="file" accept={sourceKind === 'method' ? '.docx,.pdf' : '.docx'} disabled={busy !== null} onChange={(event) => setFile(event.target.files[0] ?? null)} />
-          </label>
-          <p className="hint">До 32 МБ. Сканы не распознаются. Для методичек требуется доступная модель, образцы анализируются по их оформлению.</p>
-          <button type="submit" className="btn-primary" disabled={busy !== null}>{busy === 'extract' ? 'Извлекаем требования…' : 'Разобрать файл'}</button>
+          <p className="hint">{sourceKind === 'method'
+            ? 'Для разбора методички нужна работающая модель ИИ. Сканы не поддерживаются.'
+            : 'Требования определяются по оформлению документа. Модель ИИ не нужна.'}</p>
+          <div className={dragging ? 'dropzone is-dragging' : 'dropzone'}
+            onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true) }}
+            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false) }}
+            onDrop={(event) => {
+              event.preventDefault()
+              setDragging(false)
+              chooseFile(event.dataTransfer.files)
+            }}>
+            <input ref={inputRef} hidden type="file" accept={sourceKind === 'method' ? '.docx,.pdf' : '.docx'}
+              onChange={(event) => { chooseFile(event.target.files); event.target.value = '' }} />
+            <strong className="file-name" aria-live="polite">{file?.name ?? 'Перетащите файл сюда'}</strong>
+            <span className="hint">{formats} · до 32 МБ</span>
+            <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => inputRef.current.click()}>
+              {file ? 'Выбрать другой файл' : 'Выбрать файл'}
+            </button>
+          </div>
+          <p className="hint">После разбора вы сможете проверить и подтвердить каждое требование.</p>
+          <button type="submit" className="btn-primary" disabled={busy !== null || !file}>{busy === 'extract' ? 'Извлекаем требования…' : 'Разобрать файл'}</button>
           {busy === 'extract' && <p role="status">Разбор может занять несколько минут. Оставьте страницу открытой.</p>}
         </form>
       ) : !document && !error ? <p role="status">Загружаем требования…</p> : document && (

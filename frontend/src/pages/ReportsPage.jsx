@@ -1,3 +1,4 @@
+import DeleteReportDialog from '../components/DeleteReportDialog.jsx'
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { deleteReport, foldersList, getFolders, getFormattedReport, getReports, reportsList, updateReport } from '../api.js'
@@ -89,6 +90,7 @@ export default function ReportsPage() {
   const [attempt, setAttempt] = useState(0)
   const [detailsId, setDetailsId] = useState(null)
   const details = reports?.find((report) => report.id === detailsId)
+  const [pendingDelete, setPendingDelete] = useState(null)
   const [deleting, setDeleting] = useState(null)
   const [deleteError, setDeleteError] = useState(null)
 
@@ -118,7 +120,6 @@ export default function ReportsPage() {
   }
 
   async function remove(report) {
-    if (!window.confirm(`Удалить отчет «${report.filename}» и его замечания?`)) return
     setDeleting(report.id)
     setDeleteError(null)
     try {
@@ -190,7 +191,7 @@ export default function ReportsPage() {
                   <button type="button" className="btn-secondary" disabled={deleting === report.id} onClick={() => setDetailsId(report.id)}>
                     Подробнее
                   </button>
-                  <button type="button" className="btn-secondary" disabled={deleting !== null} onClick={() => remove(report)}>
+                  <button type="button" className="btn-secondary" disabled={deleting !== null} onClick={() => setPendingDelete(report)}>
                     {deleting === report.id ? 'Удаляем…' : 'Удалить'}
                   </button>
                 </div>
@@ -202,6 +203,7 @@ export default function ReportsPage() {
           </ul>
         )}
 
+        <DeleteReportDialog report={pendingDelete} onClose={() => setPendingDelete(null)} onConfirm={remove} />
         <Modal open={Boolean(details)} onClose={closeDetails} labelledBy="report-details-title">
           {details && <ReportDetails report={details} onClose={closeDetails} />}
         </Modal>
