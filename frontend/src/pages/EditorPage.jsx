@@ -46,9 +46,8 @@ export default function EditorPage({ file: localFile }) {
   const [titlePage, setTitlePage] = useState(null)
   const [folderId, setFolderId] = useState(null)
   const reportReady = Boolean(reportId && String(report?.id) === reportId)
-  const file = reportId
-    ? (formatted?.id === reportId ? formatted.file : null)
-    : localFile
+  const file = reportId ? null : localFile
+  const corrected = formatted?.id === reportId && report?.formatted_available ? formatted : null
 
   const rules = useSyncExternalStore(rulesList.subscribe, rulesList.getSnapshot) ?? []
   const folders = useSyncExternalStore(foldersList.subscribe, foldersList.getSnapshot) ?? []
@@ -216,7 +215,13 @@ export default function EditorPage({ file: localFile }) {
 
   return (
     <main className="editor">
-      <PdfPreview focus={focus?.reportId === reportId ? focus : null} file={file} reportId={reportId} filename={file?.name ?? report?.filename} />
+      <PdfPreview
+        focus={focus?.reportId === reportId ? focus : null}
+        file={file}
+        corrected={corrected}
+        reportId={reportId}
+        filename={corrected ? `formatted_${report.filename}` : file?.name ?? report?.filename}
+      />
 
       <aside className="editor-panel">
         <fieldset className="rule-list" disabled={busy !== null || Boolean(report)}>
@@ -268,6 +273,7 @@ export default function EditorPage({ file: localFile }) {
                     run('title-page', async () => {
                       setReport(await updateReport(report.id, { has_title_page: value }))
                       setFormatted(null)
+                      setFocus(null)
                     })
                   } else {
                     setTitlePage(value)
@@ -337,10 +343,9 @@ export default function EditorPage({ file: localFile }) {
                 setMessage('Проверка завершена')
               })}>Проверить</button>
               <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => run('format', async () => {
-                const { blob, missingSections } = await formatReport(report.id)
-                const name = `formatted_${report.filename}`
+                const { missingSections } = await formatReport(report.id)
                 setFocus(null)
-                setFormatted({ id: reportId, file: new File([blob], name, { type: blob.type }) })
+                setFormatted({ id: reportId })
                 setReport((current) => ({ ...current, status: 'fixed', formatted_available: true }))
                 setMessage('Исправленная копия готова')
                 const unfilled = missingSections

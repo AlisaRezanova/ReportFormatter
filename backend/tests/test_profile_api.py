@@ -28,7 +28,7 @@ def review(data, **updates):
     return {'name': data['name'], 'requirements': requirements, 'checks': data['checks'], **updates}
 
 
-def test_draft_review_authorization_and_reuse(api, auth):
+def test_draft_review_authorization_and_reuse(api, auth, monkeypatch):
     data = draft(api, auth)
     assert all(item['decision'] == 'pending' for item in data['requirements'])
     assert any(item['id'] == data['id'] for item in api.get('/api/rules/drafts', headers=auth).json())
@@ -81,9 +81,16 @@ def test_draft_review_authorization_and_reuse(api, auth):
     assert unchanged.paragraphs[0].runs[0].font.size is None
     data = dict(parameter='font_size', expected='16 пт', actual='14')
     assert api.post(path + '/issues', headers=auth, json=data).status_code == 201
-    result = api.post(path + '/format', headers=auth).content
+    assert api.post(path + '/format?metadata_only=true', headers=auth).json() == {'missingSections': []}
+    result = api.get(path + '/formatted', headers=auth).content
     assert Document(BytesIO(result)).paragraphs[0].runs[0].font.size.pt == 16
-    assert api.get(path + '/formatted?pdf=true', headers=auth).content.startswith(b'%PDF')
+    pdf = api.get(path + '/formatted?pdf=true', headers=auth).content
+    assert pdf.startswith(b'%PDF')
+    with monkeypatch.context() as patch:
+        from app.domains.reports import service
+        patch.setattr(service, 'get_pdf_from_docx', lambda source: b'%PDF-original')
+        assert api.get(path + '/preview', headers=auth).content == b'%PDF-original'
+        assert api.get(path + '/formatted?pdf=true', headers=auth).content == pdf
     assert api.get(path + '/formatted', headers=auth).content == result
     second = f'/api/reports/{report_ids[1]}'
     row = next(item for item in api.get(second, headers=auth).json()['issues'] if item['parameter'] == 'font_size')

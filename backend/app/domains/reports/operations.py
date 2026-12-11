@@ -58,6 +58,8 @@ async def format_contents(db, report):
         if old != target:
             try:
                 old.unlink(missing_ok=True)
+                for preview in old.parent.glob(f'{old.stem}.*.preview.pdf'):
+                    service.discard_cached_preview(preview)
             except OSError:
                 service.logger.warning('Unable to remove an old formatted artifact')
     return service.FormattedDocument(path=target, missing_sections=result.missing_sections)

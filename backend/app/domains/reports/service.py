@@ -122,7 +122,8 @@ def get_report_pdf(source: Path, owner_id: int) -> bytes:
         data = get_pdf_from_docx(source)
     if preview_path(source) == cached and save_preview(cached, data):
         for old in source.parent.glob(f'{source.stem}.*.preview.pdf'):
-            if old != cached:
+            # The original and corrected copies share a numeric report prefix.
+            if old != cached and old.name.rsplit('.', 3)[0] == source.stem:
                 discard_cached_preview(old)
     return data
 

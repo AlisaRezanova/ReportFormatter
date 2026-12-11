@@ -10,7 +10,7 @@ export default function PdfDocument({ url, focus }) {
   const [error, setError] = useState(false)
 
   useEffect(() => {
-    if (ready && focus) controls.current?.find(focus.text)
+    if (ready) controls.current?.find(focus)
   }, [focus, ready])
 
   useEffect(() => {
@@ -74,10 +74,11 @@ export default function PdfDocument({ url, focus }) {
         events.on('updatefindcontrolstate', ({ state }) => {
           setNotice(state === FindState.NOT_FOUND ? 'Фрагмент не найден в PDF' : '')
         }, { signal })
-        function find(query) {
+        function find(target) {
+          const query = target?.text
           if (!query) {
             events.dispatch('findbarclose', {})
-            setNotice('У замечания нет текстового фрагмента')
+            setNotice(target ? 'У замечания нет текстового фрагмента' : '')
             return
           }
           events.dispatch('find', { type: 'again', query, highlightAll: false, findPrevious: false })

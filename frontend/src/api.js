@@ -28,7 +28,7 @@ export function logout() {
   clearLists()
 }
 
-async function request(path, { method = 'GET', data, form, blob, raw, anonymous, signal } = {}) {
+async function request(path, { method = 'GET', data, form, blob, anonymous, signal } = {}) {
   const token = anonymous ? null : localStorage.getItem(TOKEN_KEY)
   const headers = {}
   if (token) headers.Authorization = `Bearer ${token}`
@@ -60,7 +60,6 @@ async function request(path, { method = 'GET', data, form, blob, raw, anonymous,
     throw new Error(messages[detail] ?? (typeof detail === 'string' && /[А-Яа-я]/.test(detail) ? detail : fallback))
   }
 
-  if (raw) return response
   if (response.status === 204) return
   return blob ? response.blob() : response.json()
 }
@@ -301,11 +300,7 @@ export const checkReport = (id) => reportsList.mutate(
   replaceItem,
 )
 export const formatReport = (id) => reportsList.mutate(
-  async () => {
-    const response = await request(`/reports/${id}/format`, { method: 'POST', raw: true })
-    const missingSections = response.headers.get('X-Report-Missing-Sections')?.split(',') ?? []
-    return { blob: await response.blob(), missingSections }
-  },
+  () => request(`/reports/${id}/format?metadata_only=true`, { method: 'POST' }),
   (reports) => reports.map((report) => report.id === id ? { ...report, status: 'fixed', formatted_available: true } : report),
 )
 

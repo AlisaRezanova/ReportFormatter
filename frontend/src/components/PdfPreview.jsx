@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import { getReportPreview, previewDocument } from '../api.js'
+import { getFormattedPdf, getReportPreview, previewDocument } from '../api.js'
 import PdfDocument from './PdfDocument.jsx'
 
-export default function PdfPreview({ file, reportId, filename, focus }) {
-  const source = file ?? reportId
+export default function PdfPreview({ file, corrected, reportId, filename, focus }) {
+  const source = corrected ?? file ?? reportId
   const [preview, setPreview] = useState(null)
   const [attempt, setAttempt] = useState(0)
   const current = preview?.source === source ? preview : null
@@ -15,9 +15,8 @@ export default function PdfPreview({ file, reportId, filename, focus }) {
     queueMicrotask(async () => {
       if (!active || source == null) return
       try {
-        const pdf = file
-          ? await previewDocument(file)
-          : await getReportPreview(reportId)
+        const loadReport = corrected ? getFormattedPdf : getReportPreview
+        const pdf = file ? await previewDocument(file) : await loadReport(reportId)
         if (!active) return
         url = URL.createObjectURL(pdf)
         setPreview({ source, url })
@@ -30,7 +29,7 @@ export default function PdfPreview({ file, reportId, filename, focus }) {
       active = false
       if (url) URL.revokeObjectURL(url)
     }
-  }, [source, file, reportId, attempt])
+  }, [source, file, corrected, reportId, attempt])
 
   return (
     <section className="editor-preview" aria-label="Предпросмотр документа">

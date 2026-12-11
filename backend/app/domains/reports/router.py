@@ -188,6 +188,7 @@ async def check_report(
 @router.post('/{report_id}/format')
 async def format_report(
     report_id: int,
+    metadata_only: bool = False,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -196,6 +197,8 @@ async def format_report(
         result = await format_contents(db, report)
     except (service.InvalidDocument, service.CoverBoundaryNotFound) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if metadata_only:
+        return {"missingSections": result.missing_sections}
     return FileResponse(
         result.path, filename=report.filename, media_type=DOCX_TYPE,
         headers={'X-Report-Missing-Sections': ','.join(result.missing_sections)} if result.missing_sections else None,
@@ -210,7 +213,7 @@ async def download_formatted(report_id: int, pdf: bool = False, db: AsyncSession
         raise HTTPException(404, 'Исправленная копия не найдена. Сформируйте ее заново')
     if pdf:
         try:
-            data = await asyncio.to_thread(service.get_pdf_from_docx, path)
+            data = await asyncio.to_thread(service.get_report_pdf, path, user.id)
         except (service.InvalidDocument, service.PreviewUnavailable) as exc:
             raise HTTPException(503, 'Не удалось создать PDF. Исправленный DOCX доступен для скачивания') from exc
         return pdf_response(data)
