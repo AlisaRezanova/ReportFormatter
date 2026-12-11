@@ -946,17 +946,60 @@
   padding: 32px 24px 64px;
 }
 
-.folder-browser { padding: 20px; margin-bottom: 24px; background: var(--color-background); border: var(--border-w) solid var(--color-border); border-radius: var(--r-md); }
-.folder-browser h2 { margin: 0 0 12px; font: 700 20px var(--font-main); }
+.folder-browser {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+
 .folder-breadcrumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; overflow-wrap: anywhere; }
 .folder-breadcrumbs button { border: 0; background: transparent; padding: 4px; text-decoration: underline; cursor: pointer; }
 .folder-breadcrumbs button[aria-current], .folder-breadcrumbs .is-selected { text-decoration: none; font-weight: 700; }
-.folder-children { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 0; margin: 12px 0; }
-.folder-children button { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 10px 14px; background: var(--color-surface); border: var(--border-w) solid var(--color-border); border-radius: var(--r-sm); cursor: pointer; overflow-wrap: anywhere; text-align: left; }
+.folder-children {
+  flex-basis: 100%;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+}
+.folder-children:empty { display: none; }
+.folder-children li, .folder-breadcrumbs span { min-width: 0; }
+.folder-breadcrumbs button { max-width: 100%; overflow-wrap: anywhere; }
+.folder-children button { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 6px 10px; background: var(--color-surface); border: var(--border-w) solid var(--color-border); border-radius: var(--r-sm); cursor: pointer; overflow-wrap: anywhere; text-align: left; }
 .folder-children svg { flex-shrink: 0; }
-.folder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.folder-actions .btn-secondary { padding: 8px 12px; font-size: 14px; }
-.folder-dialog-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-left: auto;
+}
+.folder-actions .btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 14px;
+}
+.folder-dialog-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.folder-dialog-fields :is(input, select) { min-width: 0; width: 100%; }
+@media (max-width: 460px) {
+  .folder-dialog-fields .rule-form-actions { flex-direction: column; }
+}
+
 .admin-page { max-width: 1080px; margin: 0 auto; padding: 40px 24px 64px; }
 .admin-page h1, .admin-section h2 { font-family: var(--font-main); }
 .admin-page .lede { max-width: 68ch; margin-left: 0; }
