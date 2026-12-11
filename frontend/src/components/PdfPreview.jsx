@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { getReportPreview, previewDocument } from '../api.js'
 import PdfDocument from './PdfDocument.jsx'
 
-export default function PdfPreview({ file, reportId, filename }) {
+export default function PdfPreview({ file, reportId, filename, focus }) {
   const source = file ?? reportId
   const [preview, setPreview] = useState(null)
   const [attempt, setAttempt] = useState(0)
@@ -43,7 +43,7 @@ export default function PdfPreview({ file, reportId, filename }) {
         )}
       </div>
       {current?.url ? (
-        <PdfDocument key={current.url} url={current.url} />
+        <PdfDocument key={current.url} url={current.url} focus={focus} />
       ) : (
         <div className="doc-preview preview-status">
           {current?.error ? (

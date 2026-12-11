@@ -20,6 +20,7 @@ from lxml.etree import XMLSyntaxError, tostring
 
 from app.models import Rule
 
+from .fixes import Fixes
 from .word_pages import apply_page_numbers, cover_story_parts, find_cover, page_number_problem, split_cover
 from .word_sections import REQUIRED_TITLES, fill_required_sections, fix_section_gaps, required_sections, section_gaps, set_outline_level
 from .word_structure import HEADING, HEADING_ROLES, is_code, iter_document_blocks, paragraphs_in_table, read_blocks, resolve_uncertain, style_chain
@@ -218,7 +219,7 @@ def check_margins(document, rule, fix, skip_cover_section):
             if same_value(actual, expected):
                 continue
             findings.append(issue(rule_field, format_measurement(expected, " см"), format_measurement(actual, " см"), f"Раздел {index}"))
-            if fix:
+            if fix and fix.allows(rule_field, f"Раздел {index - fix.section_offset}"):
                 setattr(section, section_field, Cm(expected))
     return findings
 
@@ -242,7 +243,7 @@ def check_document_formatting(document, blocks, rule, fix=False, skip_cover_sect
     return findings
 
 
-def document_paragraphs(document, fix=False, cover=None):
+def document_paragraphs(document, fix=False, cover=None, original_indices=None):
     body_started = cover is None
     first_body = None
     if cover is not None:
@@ -254,6 +255,8 @@ def document_paragraphs(document, fix=False, cover=None):
     }
     cover_notes = {kind: set() for kind in note_kinds.values()}
     for index, node in enumerate(document.element.body, 1):
+        if original_indices is not None:
+            index = original_indices.get(node, -1)
         if node is first_body:
             body_started = True
         if not body_started:
@@ -294,10 +297,10 @@ def document_paragraphs(document, fix=False, cover=None):
             part._blob = tostring(root, encoding="UTF-8", xml_declaration=True, standalone=True)
 
 
-def check_uniform_formatting(document, fix=False, cover=None):
+def check_uniform_formatting(document, fix=False, cover=None, original_indices=None):
     formatting = DocumentFormatting(document)
     findings = []
-    for paragraph, location in document_paragraphs(document, fix, cover):
+    for paragraph, location in document_paragraphs(document, fix, cover, original_indices):
         properties = formatting.paragraph_properties(paragraph)
         for side, parameter in (("before", "space_before"), ("after", "space_after")):
             auto = word_property_value(properties, "spacing", (side + "Autospacing",))
@@ -312,7 +315,7 @@ def check_uniform_formatting(document, fix=False, cover=None):
                     actual = format_measurement(int(value) / 20, " пт")
             if actual:
                 findings.append(issue(parameter, "0 пт", actual, location))
-            if fix:
+            if fix and fix.allows(parameter, location):
                 spacing = paragraph._p.get_or_add_pPr().get_or_add_spacing()
                 for attr in (side, side + "Lines", side + "Autospacing"):
                     spacing.set(qn(f"w:{attr}"), "0")
@@ -325,7 +328,7 @@ def check_uniform_formatting(document, fix=False, cover=None):
             color = formatting.color(formatting.run_properties(paragraph, run))
             if color != "Черный":
                 colors.add(color)
-            if fix:
+            if fix and fix.allows("text_color", location):
                 run.font.color.rgb = RGBColor(0, 0, 0)
                 element = run._r.rPr.find(qn("w:color"))
                 for attr in ("themeColor", "themeTint", "themeShade"):
@@ -354,7 +357,7 @@ def check_paragraph_layout(formatting, paragraph, role, rule, location, fix):
     if not same_value(actual_indent, indent):
         key = "code_first_line_indent" if is_listing else "first_line_indent"
         findings.append(issue(key, format_measurement(indent, " см"), format_measurement(actual_indent, " см"), location))
-        if fix:
+        if fix and fix.allows(key, location):
             paragraph_format.first_line_indent = Cm(indent)
             indentation = paragraph._p.pPr.find(qn("w:ind"))
             for name in ("firstLineChars", "hangingChars"):
@@ -371,7 +374,7 @@ def check_paragraph_layout(formatting, paragraph, role, rule, location, fix):
     expected_label = ALIGNMENTS[expected_alignment]
     if actual_label != expected_label:
         findings.append(issue("alignment", expected_label, actual_label, location))
-        if fix:
+        if fix and fix.allows("alignment", location):
             paragraph_format.alignment = word_alignment
 
     if role == "figure":
@@ -382,7 +385,7 @@ def check_paragraph_layout(formatting, paragraph, role, rule, location, fix):
     if not same_value(actual_spacing, spacing):
         key = "code_line_spacing" if is_listing else "line_spacing"
         findings.append(issue(key, format_measurement(spacing), format_measurement(actual_spacing), location))
-        if fix:
+        if fix and fix.allows(key, location):
             paragraph_format.line_spacing = float(spacing)
     return findings
 
@@ -407,18 +410,18 @@ def check_text_formatting(formatting, paragraph, role, rule, location, fix):
         bold = has_bold_formatting(run_properties)
         if not same_value(actual_name, expected_name):
             mismatches[font_key].add((expected_name, format_measurement(actual_name)))
-            if fix:
+            if fix and fix.allows(font_key, location):
                 run.font.name = expected_name
                 fonts = run._r.rPr.find(qn("w:rFonts"))
                 for name in ("asciiTheme", "hAnsiTheme", "eastAsiaTheme", "cstheme"):
                     fonts.attrib.pop(qn(f"w:{name}"), None)
         if not same_value(actual_size, expected_size):
             mismatches[size_key].add((format_measurement(expected_size, " пт"), format_measurement(actual_size, " пт")))
-            if fix:
+            if fix and fix.allows(size_key, location):
                 run.font.size = Pt(expected_size)
         if is_heading and not bold:
             mismatches["heading_bold"].add(("Полужирный", "Обычный"))
-            if fix:
+            if fix and fix.allows("heading_bold", location):
                 run.bold = True
     findings = []
     for parameter, values in mismatches.items():
@@ -530,7 +533,7 @@ def check_headings(document, blocks, fix=False):
             if actual or word_numbered:
                 findings.append(issue("heading_number", "Без номера", actual or "Автонумерация Word", block.location))
                 normalize_word_numbers |= word_numbered
-            if fix:
+            if fix and fix.allows("section_title", block.location) and fix.allows("heading_number", block.location):
                 if block.explicit_number or title != REQUIRED_TITLES["conclusions"]:
                     rewrite_heading_text(block.element, REQUIRED_TITLES["conclusions"], replace_title=True)
                 if word_numbered:
@@ -544,7 +547,7 @@ def check_headings(document, blocks, fix=False):
                 findings.append(issue("heading_number", "Без номера до цели работы",
                                       actual or "Автонумерация Word", block.location))
                 normalize_word_numbers |= word_numbered
-                if fix:
+                if fix and fix.allows("heading_number", block.location):
                     if block.explicit_number:
                         rewrite_heading_text(block.element, "")
                         set_outline_level(block.element, block.level or 1)
@@ -569,6 +572,8 @@ def check_headings(document, blocks, fix=False):
 
     if fix and normalize_word_numbers:
         for block, expected, level, wrong_number, word_numbered in numbered:
+            if not fix.allows("heading_number", block.location):
+                continue
             if wrong_number or word_numbered:
                 rewrite_heading_text(block.element, expected + " ")
             if word_numbered:
@@ -625,23 +630,35 @@ def check_document(path: Path, rule: Rule, has_title_page: bool | None = None) -
     return findings
 
 
-def format_document(path: Path, rule: Rule, has_title_page: bool | None = None) -> FormattedDocument:
+def format_document(path: Path, rule: Rule, has_title_page: bool | None = None, *,
+                    excluded=None, manual=()) -> FormattedDocument:
+    fixes = Fixes(excluded)
     document = open_document(path)
     cover = find_cover(document, has_title_page)
     blocks = resolve_uncertain(read_blocks(document, cover.first_body_block if cover else 1))
     missing_sections = ()
+    # Preserve the source addresses even when we insert paragraphs or a cover section.
+    original_indices = {node: i for i, node in enumerate(document.element.body, 1)}
+    separate_cover = bool(cover and not cover.section_break)
     if rule.requirements is not None:
-        if any(item['scope'] == 'page' and item['decision'] == 'accept' for item in rule.requirements):
+        if (any(item['scope'] == 'page' and item['decision'] == 'accept' for item in rule.requirements)
+                or any(item['scope'] == 'page' for item, _ in manual)):
             split_cover(document, cover)
-        check_profile_formatting(document, blocks, rule, fix=True, skip_cover_section=bool(cover and cover.section_break))
+            fixes.section_offset = int(separate_cover)
+        check_profile_formatting(document, blocks, rule, fix=fixes, skip_cover_section=bool(cover and cover.section_break))
     else:
         split_cover(document, cover)
-        missing_sections = fill_required_sections(document, blocks)
-        check_headings(document, blocks, fix=True)
-        check_document_formatting(document, blocks, rule, fix=True, skip_cover_section=bool(cover))
-        fix_section_gaps(blocks, rule.line_spacing)
-        apply_page_numbers(document, cover)
-        check_uniform_formatting(document, fix=True, cover=cover)
+        fixes.section_offset = int(separate_cover)
+        missing_sections = fill_required_sections(document, blocks, fixes)
+        check_headings(document, blocks, fix=fixes)
+        check_document_formatting(document, blocks, rule, fix=fixes, skip_cover_section=bool(cover))
+        fix_section_gaps(blocks, rule.line_spacing, fixes)
+        if fixes.allows("page_number", "Колонтитулы"):
+            apply_page_numbers(document, cover)
+        check_uniform_formatting(document, fix=fixes, cover=cover, original_indices=original_indices)
+    for item, location in manual:
+        check_profile_formatting(document, blocks, rule, fix=Fixes(section_offset=fixes.section_offset), override=item,
+                                 target=location, skip_cover_section=bool(cover and cover.section_break))
     with NamedTemporaryFile(prefix="formatted-", suffix=".docx", delete=False) as output:
         result = Path(output.name)
         try:

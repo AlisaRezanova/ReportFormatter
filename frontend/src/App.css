@@ -1031,3 +1031,17 @@
   .profile-summary { display: grid; gap: 8px; }
   .rule-drafts li { flex-direction: column; }
 }
+
+.editor-findings .issue { cursor: pointer; }
+.issue[data-selected="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+.issue-jump {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: bold;
+  text-align: left;
+  cursor: pointer;
+}
+.issue-jump:hover { text-decoration: underline; }

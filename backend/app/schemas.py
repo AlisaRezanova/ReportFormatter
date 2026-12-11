@@ -154,6 +154,7 @@ IssueText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1
 
 
 class IssueWrite(BaseModel):
+    location: str | None = None
     parameter: IssueText
     expected: IssueText
     actual: IssueText

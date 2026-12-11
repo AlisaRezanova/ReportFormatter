@@ -7,14 +7,17 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt
 
 from app.domains.rules.profile import active_requirements
+from .fixes import Fixes
 
 
-def check_profile_formatting(document, blocks, rule, *, fix=False, skip_cover_section=False):
+def check_profile_formatting(document, blocks, rule, *, fix=False, skip_cover_section=False, override=None, target=None):
     from .word_format import DocumentFormatting, find_word_attribute, has_bold_formatting, same_value, text_runs, word_property_value
 
+    if fix is True:
+        fix = Fixes()
     formatting = DocumentFormatting(document)
     by_scope = defaultdict(dict)
-    for requirement in active_requirements(rule):
+    for requirement in ([override] if override else active_requirements(rule)):
         by_scope[requirement['scope']][requirement['parameter']] = requirement
     findings = []
 
@@ -36,12 +39,31 @@ def check_profile_formatting(document, blocks, rule, *, fix=False, skip_cover_se
         if skip_cover_section and index == 1:
             continue
         for parameter, item in by_scope['page'].items():
+            location = f'Раздел {index - (fix.section_offset if fix else 0)}'
+            if (target and target != location) or (fix and not fix.allows(parameter, location)):
+                continue
             attribute = parameter.removeprefix('margin_') + '_margin'
             value = getattr(section, attribute)
             actual = value.cm if value is not None else None
             report(item, actual, f'Раздел {index}')
             if fix:
                 setattr(section, attribute, Cm(item['value']))
+
+    if target and override['scope'] == 'body':
+        from .word_structure import paragraphs_in_table
+        from dataclasses import replace
+        selected = []
+        for block in blocks:
+            if block.role == 'table':
+                for index, paragraph in enumerate(paragraphs_in_table(block.element), 1):
+                    if target == f'{block.location}, абзац таблицы {index}':
+                        selected.append(replace(block, role='body', element=paragraph))
+            elif block.location == target:
+                selected.append(replace(block, role='body'))
+        blocks = selected
+    if override and override['scope'] == 'body' and not any(block.role == 'body' for block in blocks):
+        from .word_format import InvalidDocument
+        raise InvalidDocument(f'Не найден абзац для ручной правки {target or "основного текста"}')
 
     for block in blocks:
         scope = 'body' if block.role == 'body' else (
@@ -51,6 +73,8 @@ def check_profile_formatting(document, blocks, rule, *, fix=False, skip_cover_se
         paragraph = block.element
         props = formatting.paragraph_properties(paragraph)
         for parameter, item in by_scope[scope].items():
+            if fix and not fix.allows(parameter, block.location):
+                continue
             value = item['value']
             paragraph_format = paragraph.paragraph_format
             if parameter == 'first_line_indent':

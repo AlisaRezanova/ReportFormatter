@@ -123,9 +123,10 @@ def set_outline_level(paragraph: Paragraph, level: int) -> None:
     outline.set(qn("w:val"), str(level - 1))
 
 
-def fill_required_sections(document, blocks: list[Block]) -> tuple[str, ...]:
+def fill_required_sections(document, blocks: list[Block], fixes) -> tuple[str, ...]:
     sections = required_sections(blocks)
-    missing = [key for key, section in sections.items() if not section.text]
+    missing = [key for key, section in sections.items() if not section.text and fixes.allows(
+        "required_section", section.heading.location if section.heading else "Структура отчета", REQUIRED_TITLES[key])]
     if not missing:
         return ()
 
@@ -199,8 +200,11 @@ def section_gaps(blocks: list[Block]):
         yield left, right, blanks, 0 if adjacent_subheading else 1
 
 
-def fix_section_gaps(blocks: list[Block], line_spacing: float) -> None:
-    for left, _, blanks, expected in section_gaps(blocks):
+def fix_section_gaps(blocks: list[Block], line_spacing: float, fixes) -> None:
+    for left, right, blanks, expected in section_gaps(blocks):
+        location = f"После блока {left.number}" + (f", перед блоком {right.number}" if right else "")
+        if not fixes.allows("section_spacing", location):
+            continue
         if expected and not blanks:
             node = OxmlElement("w:p")
             block_node(left).addnext(node)

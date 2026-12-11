@@ -5,7 +5,7 @@ import PdfPreview from '../components/PdfPreview.jsx'
 import RuleForm from '../components/RuleForm.jsx'
 import {
   checkReport, createIssue, createReport, createRule, deleteIssue, deleteReport,
-  foldersList, formatReport, getFolders, getFormattedReport, getReport, getRules, rulesList, updateIssue, updateReport,
+  foldersList, formatReport, getFormattedPdf, getReportBlocks, getFolders, getFormattedReport, getReport, getRules, rulesList, updateIssue, updateReport,
 } from '../api.js'
 import { getIssueParameterLabel, REQUIRED_SECTION_LABELS } from '../reportIssues.js'
 import IssueSource from '../components/IssueSource.jsx'
@@ -19,6 +19,14 @@ function download(blob, name) {
   link.download = name
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+const manualFields = ['font_name', 'font_size', 'bold', 'italic', 'alignment', 'first_line_indent',
+  'line_spacing', 'space_before', 'space_after', 'margin_left', 'margin_right', 'margin_top', 'margin_bottom']
+
+function editable(issue) {
+  return !issue.automatic || (manualFields.includes(issue.parameter.replace(/^(heading|code)_/, '')) &&
+    /^(Раздел \d+|Блок \d+(, абзац таблицы \d+)?)$/.test(issue.location))
 }
 
 const ISSUE_FIELDS = {
@@ -48,6 +56,8 @@ export default function EditorPage({ file: localFile }) {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [creating, setCreating] = useState(false)
+  const [focus, setFocus] = useState(null)
+  const [anchors, setAnchors] = useState(null)
   const [issueDraft, setIssueDraft] = useState(null)
   const [filename, setFilename] = useState(null)
   const [formError, setFormError] = useState('')
@@ -152,12 +162,27 @@ export default function EditorPage({ file: localFile }) {
     })
   }
 
+  async function locate(issue) {
+    setFormatted(null)
+    try {
+      const blocks = anchors?.id === reportId ? anchors.blocks : await getReportBlocks(reportId)
+      setAnchors({ id: reportId, blocks })
+      const key = issue.location?.match(/Блок \d+|После блока \d+/)?.[0].replace('После блока', 'Блок')
+      const text = blocks[issue.location] ?? blocks[key]
+      setFocus({ reportId, id: issue.id, text: text?.replace(/\s+/g, ' ').trim() })
+    } catch (err) {
+      setError(err.message)
+    }
+  }
+
   function saveIssue(event) {
     return saveForm(event, 'issue', async () => {
       const { id, ...data } = issueDraft
       const issue = id ? await updateIssue(report.id, id, data) : await createIssue(report.id, data)
+      setFormatted(null)
+      setFocus(null)
       setReport((current) => ({
-        ...current,
+        ...current, formatted_available: false,
         issues: id
           ? current.issues.map((item) => item.id === id ? issue : item)
           : [...current.issues, issue],
@@ -167,17 +192,21 @@ export default function EditorPage({ file: localFile }) {
   }
 
   function editIssue(issue) {
-    const { id, parameter = '', expected = '', actual = '' } = issue ?? {}
+    const { id, parameter = 'font_size', expected = '', actual = '' } = issue ?? {}
     setFormError('')
-    setIssueDraft({ id, parameter, expected, actual })
+    setIssueDraft({ id, parameter, expected, actual, location: issue?.location ?? null })
   }
 
   function removeIssue(issue) {
-    if (!window.confirm('Удалить замечание?')) return
+    if (!window.confirm(issue.automatic
+      ? 'Исключить замечание из исправления? Следующая проверка исходника заново составит список.'
+      : 'Удалить ручную правку?')) return
     return run('issue', async () => {
       await deleteIssue(report.id, issue.id)
+      setFormatted(null)
+      setFocus(null)
       setReport((current) => ({
-        ...current,
+        ...current, formatted_available: false,
         issues: current.issues.filter((item) => item.id !== issue.id),
       }))
     })
@@ -185,7 +214,7 @@ export default function EditorPage({ file: localFile }) {
 
   return (
     <main className="editor">
-      <PdfPreview file={file} reportId={reportId} filename={file?.name ?? report?.filename} />
+      <PdfPreview focus={focus?.reportId === reportId ? focus : null} file={file} reportId={reportId} filename={file?.name ?? report?.filename} />
 
       <aside className="editor-panel">
         <fieldset className="rule-list" disabled={busy !== null || Boolean(report)}>
@@ -269,9 +298,11 @@ export default function EditorPage({ file: localFile }) {
               {report.issues.length === 0 && <p className="hint">Сохраненных замечаний пока нет.</p>}
               <ul className="issue-list">
                 {report.issues.map((issue) => (
-                  <li key={issue.id} className={`issue${issue.kind === 'limitation' ? ' issue-limitation' : ''}`}>
+                  <li key={issue.id} onClick={(event) => {
+                    if (!event.target.closest('button, details')) locate(issue)
+                  }} data-selected={focus?.id === issue.id} className={`issue${issue.kind === 'limitation' ? ' issue-limitation' : ''}`}>
                     <div className="issue-title">
-                      <strong>{getIssueParameterLabel(issue.parameter)}</strong>
+                      <button type="button" className="issue-jump" onClick={() => locate(issue)} title="Показать в исходнике">{getIssueParameterLabel(issue.parameter)}</button>
                       <IssueSource issue={issue} />
                     </div>
                     {issue.kind === 'limitation' && <strong className="hint">ⓘ Ограничение проверки</strong>}
@@ -281,9 +312,9 @@ export default function EditorPage({ file: localFile }) {
                       <ul>{issue.related.map((related, index) => <li key={index}><strong>{related.relation}: {related.location}</strong><p>{related.text}</p></li>)}</ul>
                     </details>}
                     <div className="issue-actions">
-                      <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => editIssue(issue)}>
+                      {editable(issue) && <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => editIssue(issue)}>
                         Редактировать
-                      </button>
+                      </button>}
                       <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => removeIssue(issue)}>
                         Удалить
                       </button>
@@ -299,15 +330,17 @@ export default function EditorPage({ file: localFile }) {
             <div className="editor-review-actions">
               <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run('check', async () => {
                 setReport(await checkReport(report.id))
+                setFormatted(null)
+                setFocus(null)
                 setMessage('Проверка завершена')
               })}>Проверить</button>
               <button type="button" className="btn-primary" disabled={busy !== null} onClick={() => run('format', async () => {
                 const { blob, missingSections } = await formatReport(report.id)
                 const name = `formatted_${report.filename}`
-                download(blob, name)
+                setFocus(null)
                 setFormatted({ id: reportId, file: new File([blob], name, { type: blob.type }) })
                 setReport((current) => ({ ...current, status: 'fixed', formatted_available: true }))
-                setMessage('Копия с исправленным оформлением скачана')
+                setMessage('Исправленная копия готова')
                 const unfilled = missingSections
                   .filter((section) => Object.hasOwn(REQUIRED_SECTION_LABELS, section))
                   .map((section) => `«${REQUIRED_SECTION_LABELS[section]}»`)
@@ -317,7 +350,10 @@ export default function EditorPage({ file: localFile }) {
               })}>Исправить</button>
               {report.formatted_available && <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run('download', async () => {
                 download(await getFormattedReport(report.id), `formatted_${report.filename}`)
-              })}>Скачать исправленный DOCX</button>}
+              })}>Скачать DOCX</button>}
+              {report.formatted_available && <button type="button" className="btn-secondary" disabled={busy !== null} onClick={() => run('pdf', async () => {
+                download(await getFormattedPdf(report.id), 'formatted_' + report.filename.replace(/\.docx$/i, '.pdf'))
+              })}>Скачать PDF</button>}
             </div>
           </>
         ) : (
@@ -357,10 +393,15 @@ export default function EditorPage({ file: localFile }) {
         {issueDraft && (
           <form className="rule-form" onSubmit={saveIssue}>
             <h2 className="rule-form-wide">{issueDraft.id ? 'Редактировать замечание' : 'Добавить замечание'}</h2>
+            <p className="hint rule-form-wide">{issueDraft.location ?? (issueDraft.parameter.startsWith('margin_') ? 'Все разделы' : 'Все абзацы основного текста')}. Размер и интервалы до и после абзаца в пт, поля и отступ в см. Для начертания введите «Да» или «Нет», для выравнивания – «По ширине», «По центру», «По левому краю» или «По правому краю».</p>
             {Object.entries(ISSUE_FIELDS).map(([key, label]) => (
               <label className="field rule-form-wide" key={key}>
                 <span>{label}</span>
-                <input value={issueDraft[key]} onChange={(event) => setIssueDraft({ ...issueDraft, [key]: event.target.value })} required />
+                {key === 'parameter' ? (
+                  <select value={issueDraft.parameter} disabled={Boolean(issueDraft.location)} onChange={(event) => setIssueDraft({ ...issueDraft, parameter: event.target.value })}>
+                    {[...new Set([...manualFields, issueDraft.parameter])].map((name) => <option key={name} value={name}>{getIssueParameterLabel(name)}</option>)}
+                  </select>
+                ) : <input value={issueDraft[key]} onChange={(event) => setIssueDraft({ ...issueDraft, [key]: event.target.value })} required />}
               </label>
             ))}
             {formError && <p className="status-error rule-form-wide" role="alert">{formError}</p>}

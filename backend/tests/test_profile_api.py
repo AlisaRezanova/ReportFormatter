@@ -66,6 +66,27 @@ def test_draft_review_authorization_and_reuse(api, auth):
     assert formatted.status_code == 200
     assert Document(BytesIO(formatted.content)).paragraphs[0].runs[0].font.size.pt == 12
 
+    path = f'/api/reports/{report_ids[0]}'
+    issue = next(row for row in api.get(path, headers=auth).json()['issues'] if row['parameter'] == 'font_size')
+    assert api.get(path + '/blocks', headers=auth).json()[issue['location']] == 'Основной текст отчета.'
+    assert api.delete(f"{path}/issues/{issue['id']}", headers=auth).status_code == 204
+    assert api.get(path + '/formatted', headers=auth).status_code == 404
+    unchanged = Document(BytesIO(api.post(path + '/format', headers=auth).content))
+    assert unchanged.paragraphs[0].runs[0].font.size is None
+    data = dict(parameter='font_size', expected='16 пт', actual='14')
+    assert api.post(path + '/issues', headers=auth, json=data).status_code == 201
+    result = api.post(path + '/format', headers=auth).content
+    assert Document(BytesIO(result)).paragraphs[0].runs[0].font.size.pt == 16
+    assert api.get(path + '/formatted?pdf=true', headers=auth).content.startswith(b'%PDF')
+    assert api.get(path + '/formatted', headers=auth).content == result
+    second = f'/api/reports/{report_ids[1]}'
+    row = next(item for item in api.get(second, headers=auth).json()['issues'] if item['parameter'] == 'font_size')
+    url = f"{second}/issues/{row['id']}"
+    assert api.put(url, headers=auth, json={**data, 'expected': '-2'}).status_code == 422
+    assert api.put(url, headers=auth, json=data).status_code == 200
+    edited = Document(BytesIO(api.post(second + '/format', headers=auth).content))
+    assert edited.paragraphs[0].runs[0].font.size.pt == 16
+
 
 def test_other_user_cannot_access_drafts_or_profiles(api, auth):
     data = draft(api, auth)

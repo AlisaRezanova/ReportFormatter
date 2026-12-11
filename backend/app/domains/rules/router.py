@@ -43,7 +43,7 @@ def reviewed_items(data: ProfileReview, original: list[dict], *, confirm: bool):
 async def invalidate_reports(db, rule_id):
     ids = select(Report.id).where(Report.rule_id == rule_id)
     await db.execute(delete(Issue).where(Issue.report_id.in_(ids), Issue.automatic.is_(True)))
-    await db.execute(update(Report).where(Report.rule_id == rule_id).values(status=ReportStatus.UPLOADED, formatted_version=None))
+    await db.execute(update(Report).where(Report.rule_id == rule_id).values(status=ReportStatus.UPLOADED, formatted_version=None, excluded_fixes=None))
 
 
 @router.post('/extract', response_model=DraftRead, status_code=201)

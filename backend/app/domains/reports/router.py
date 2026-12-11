@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_db
 from app.deps import get_current_user, get_download_user
+from .fixes import manual_requirement
+from .word_structure import read_blocks, paragraphs_in_table
 from .operations import check_contents, format_contents
 from app.domains.reports import service
 from app.domains.rules.router import get_visible_rule
@@ -136,6 +138,7 @@ async def update_report(
         report.issues = [issue for issue in report.issues if not issue.automatic]
         report.status = ReportStatus.UPLOADED
         report.formatted_version = None
+        report.excluded_fixes = None
     await db.commit()
     return report
 
@@ -200,11 +203,17 @@ async def format_report(
 
 
 @router.get('/{report_id}/formatted')
-async def download_formatted(report_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_download_user)):
+async def download_formatted(report_id: int, pdf: bool = False, db: AsyncSession = Depends(get_db), user: User = Depends(get_download_user)):
     report = await get_owned_report(db, report_id, user, lock=True)
     path = service.formatted_path(report.id, report.formatted_version) if report.formatted_version else None
     if path is None or not path.is_file():
         raise HTTPException(404, 'Исправленная копия не найдена. Сформируйте ее заново')
+    if pdf:
+        try:
+            data = await asyncio.to_thread(service.get_pdf_from_docx, path)
+        except (service.InvalidDocument, service.PreviewUnavailable) as exc:
+            raise HTTPException(503, 'Не удалось создать PDF. Исправленный DOCX доступен для скачивания') from exc
+        return pdf_response(data)
     return FileResponse(path, filename='formatted_' + report.filename, media_type=DOCX_TYPE, headers={'Cache-Control': 'no-store'})
 
 
@@ -254,6 +263,41 @@ async def get_issue(
     return await get_report_issue(db, report_id, issue_id, user)
 
 
+def block_texts(path):
+    texts = {}
+    for block in read_blocks(service.open_document(path)):
+        if block.role == 'table':
+            for index, paragraph in enumerate(paragraphs_in_table(block.element), 1):
+                if paragraph.text.strip():
+                    texts[f'{block.location}, абзац таблицы {index}'] = paragraph.text.strip()[:120]
+                    texts.setdefault(block.location, paragraph.text.strip()[:120])
+        elif block.text:
+            texts[block.location] = block.text[:120]
+    return texts
+
+
+@router.get('/{report_id}/blocks')
+async def report_blocks(report_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    report = await get_owned_report(db, report_id, user)
+    return await asyncio.to_thread(block_texts, get_source(report))
+
+
+def change_fixes(report, issue=None):
+    report.formatted_version = None
+    if report.status == ReportStatus.FIXED:
+        report.status = ReportStatus.CHECKED
+    if issue and issue.automatic:
+        expected = issue.expected if issue.parameter == 'required_section' else None
+        report.excluded_fixes = [*(report.excluded_fixes or []), [issue.parameter, issue.location, expected]]
+
+
+def validate_manual(data):
+    try:
+        manual_requirement(data.parameter, data.expected)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @router.post('/{report_id}/issues', response_model=IssueRead, status_code=201)
 async def create_issue(
     report_id: int,
@@ -262,6 +306,8 @@ async def create_issue(
     user: User = Depends(get_current_user),
 ):
     report = await get_owned_report(db, report_id, user, lock=True)
+    validate_manual(data)
+    change_fixes(report)
     issue = Issue(report_id=report.id, **data.model_dump())
     db.add(issue)
     await db.commit()
@@ -276,9 +322,14 @@ async def update_issue(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await get_owned_report(db, report_id, user, lock=True)
+    report = await get_owned_report(db, report_id, user, lock=True)
     issue = await get_report_issue(db, report_id, issue_id, user)
-    for field, value in data.model_dump().items():
+    validate_manual(data)
+    change_fixes(report, issue)
+    issue.automatic = False
+    issue.llm_assisted = None
+    issue.related = None
+    for field, value in data.model_dump(exclude_unset=True).items():
         setattr(issue, field, value)
     await db.commit()
     return issue
@@ -291,7 +342,8 @@ async def delete_issue(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await get_owned_report(db, report_id, user, lock=True)
+    report = await get_owned_report(db, report_id, user, lock=True)
     issue = await get_report_issue(db, report_id, issue_id, user)
+    change_fixes(report, issue)
     await db.delete(issue)
     await db.commit()

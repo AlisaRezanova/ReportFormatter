@@ -331,7 +331,7 @@ export function createReport(file, ruleId, hasTitlePage = null, folderId = null)
 
 function updateReportIssues(reports, reportId, update) {
   return reports.map((report) =>
-    report.id === reportId ? { ...report, issues: update(report.issues) } : report,
+    report.id === reportId ? { ...report, formatted_available: false, status: report.status === 'fixed' ? 'checked' : report.status, issues: update(report.issues) } : report,
   )
 }
 
@@ -349,3 +349,6 @@ export const deleteIssue = (reportId, id) => reportsList.mutate(
   () => request(`/reports/${reportId}/issues/${id}`, { method: 'DELETE' }),
   (reports) => updateReportIssues(reports, reportId, (issues) => removeItem(issues, id)),
 )
+
+export const getReportBlocks = (id) => request(`/reports/${id}/blocks`)
+export const getFormattedPdf = (id) => request(`/reports/${id}/formatted?pdf=true`, { blob: true })

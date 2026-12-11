@@ -5,6 +5,7 @@ from zipfile import ZipFile
 import pytest
 from docx import Document
 
+from app.domains.reports.service import get_pdf_from_docx
 from app.domains.reports.word_format import check_document, format_document
 from app.schemas import RuleCreate
 
@@ -22,6 +23,7 @@ def test_existing_docx_pipeline_preserves_text_tables_and_images(path):
     result = format_document(path, rule)
     try:
         output = Document(result.path)
+        assert get_pdf_from_docx(result.path).startswith(b'%PDF-')
         assert len(output.tables) == len(original.tables)
         assert len(output.inline_shapes) == len(original.inline_shapes)
         # Existing heading normalization is permitted. Preserve all body sentences.

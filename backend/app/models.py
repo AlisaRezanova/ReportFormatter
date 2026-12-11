@@ -102,6 +102,7 @@ class Report(Base):
     filename: Mapped[str]
     folder_id: Mapped[int | None] = mapped_column(ForeignKey("folders.id"), index=True)
     formatted_version: Mapped[str | None]
+    excluded_fixes: Mapped[list[list] | None] = mapped_column(JSON)
     has_title_page: Mapped[bool | None]
     status: Mapped[ReportStatus] = mapped_column(default=ReportStatus.UPLOADED)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

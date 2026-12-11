@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 from app.models import Issue, ReportStatus
 from . import service
+from .fixes import manual_requirement
 
 
 def source_path(report):
@@ -20,6 +21,8 @@ def source_path(report):
 async def check_contents(db, report):
     items = await asyncio.to_thread(service.check_document, source_path(report), report.rule, report.has_title_page)
     manual = [issue for issue in report.issues if not issue.automatic]
+    report.excluded_fixes = None
+    report.formatted_version = None
     report.issues = manual + [Issue(automatic=True, **item) for item in items]
     report.status = ReportStatus.CHECKED
     await db.commit()
@@ -27,7 +30,17 @@ async def check_contents(db, report):
 
 
 async def format_contents(db, report):
-    result = await asyncio.to_thread(service.format_document, source_path(report), report.rule, report.has_title_page)
+    manual = []
+    for issue in sorted(report.issues, key=lambda row: row.id):
+        if not issue.automatic:
+            try:
+                manual.append((manual_requirement(issue.parameter, issue.expected), issue.location))
+            except ValueError as exc:
+                raise HTTPException(422, f'{issue.parameter} – {exc}') from exc
+    result = await asyncio.to_thread(
+        service.format_document, source_path(report), report.rule, report.has_title_page,
+        excluded=report.excluded_fixes, manual=manual,
+    )
     version = uuid4().hex
     target = service.formatted_path(report.id, version)
     try:
